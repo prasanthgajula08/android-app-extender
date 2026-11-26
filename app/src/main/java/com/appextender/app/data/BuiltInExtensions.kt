@@ -19,7 +19,7 @@ object BuiltInExtensions {
     fun xAiSlopTagger(): ExtensionManifest = ExtensionManifest(
         id = X_AI_SLOP_ID,
         name = "X AI Slop Tagger",
-        version = "1.0.0",
+        version = "1.0.1",
         author = "AppExtender",
         description = "Scans visible posts on your X (Twitter) feed using on-device heuristics (LLM clichés, 'not just X, it's Y' templates, em-dash overuse, engagement-bait hooks, and thread-bro listicles) and tags AI slop so you can scroll right past it.",
         category = "Social",
@@ -42,10 +42,17 @@ object BuiltInExtensions {
                 title = "Post Dim Strength (%)",
                 description = "Dims tagged AI slop posts so your eyes glide straight past them.",
                 type = SettingType.SLIDER,
-                defaultValue = "38",
+                defaultValue = "34",
                 min = 0f,
                 max = 75f,
                 step = 1f
+            ),
+            SettingDefinition(
+                key = "showBorder",
+                title = "Show Full Card Border",
+                description = "Off by default for a cleaner look (uses left accent bar + dim + pill badge).",
+                type = SettingType.TOGGLE,
+                defaultValue = "false"
             ),
             SettingDefinition(
                 key = "showReasons",
@@ -335,15 +342,26 @@ function extractPosts(screen) {
   var nodes = screen.nodes || [];
   var sw = screen.screenWidth || 1080;
   var sh = screen.screenHeight || 2400;
-  var topSafe = Math.round(sh * 0.05);
-  var bottomSafe = Math.round(sh * 0.96);
 
   var childrenByParent = {};
+  var mainScrollerId = -1;
+  var mainScrollerArea = 0;
+
   for (var i = 0; i < nodes.length; i++) {
     var nodeItem = nodes[i];
     var pid = nodeItem.parentId;
     if (!childrenByParent[pid]) childrenByParent[pid] = [];
     childrenByParent[pid].push(nodeItem);
+
+    var sb = nodeItem.bounds;
+    if (nodeItem.isScrollable && sb) {
+      var sW = sb.right - sb.left;
+      var sH = sb.bottom - sb.top;
+      if (sW >= sw * 0.75 && sH >= sh * 0.45 && (sW * sH) > mainScrollerArea) {
+        mainScrollerArea = sW * sH;
+        mainScrollerId = nodeItem.id;
+      }
+    }
   }
 
   function collectSubtreeText(rootNode) {
@@ -351,7 +369,7 @@ function extractPosts(screen) {
     var seen = {};
     var stack = [rootNode];
     var visited = 0;
-    while (stack.length > 0 && visited < 45) {
+    while (stack.length > 0 && visited < 55) {
       var cur = stack.pop();
       visited++;
       var vid = (cur.viewId || "").toLowerCase();
@@ -364,7 +382,7 @@ function extractPosts(screen) {
       if (t.length >= 4 && !CHROME_NOISE_RE.test(t) && !seen[t]) {
         seen[t] = true;
         parts.push(t);
-      } else if (cd.length >= 30 && !seen[cd]) {
+      } else if (cd.length >= 35 && !seen[cd]) {
         seen[cd] = true;
         parts.push(cleanTalkBackPostText(cd));
       }
@@ -378,52 +396,65 @@ function extractPosts(screen) {
     return parts.join("\n").trim();
   }
 
+  // Prefer direct row items of the timeline scroller so boxes always lock cleanly to full post cards
   var candidates = [];
-  for (var idx = 0; idx < nodes.length; idx++) {
-    var n = nodes[idx];
-    var b = n.bounds;
-    if (!b) continue;
-    var w = b.right - b.left;
-    var h = b.bottom - b.top;
+  var sourceNodes = (mainScrollerId !== -1 && childrenByParent[mainScrollerId] && childrenByParent[mainScrollerId].length > 0)
+    ? childrenByParent[mainScrollerId]
+    : nodes;
 
-    if (w < sw * 0.68 || h < 110 || h > sh * 0.88) continue;
-    if (b.bottom <= topSafe || b.top >= bottomSafe) continue;
+  function addCandidatesFrom(list, requireRowHint) {
+    for (var idx = 0; idx < list.length; idx++) {
+      var n = list[idx];
+      var b = n.bounds;
+      if (!b) continue;
+      var w = b.right - b.left;
+      var h = b.bottom - b.top;
 
-    var vid = (n.viewId || "").toLowerCase();
-    var isLikelyRow =
-      vid.indexOf("row") !== -1 ||
-      vid.indexOf("tweet") !== -1 ||
-      vid.indexOf("post") !== -1 ||
-      n.isClickable ||
-      (n.contentDescription && n.contentDescription.length >= 45);
+      if (w < sw * 0.72 || h < 110 || h > sh * 0.95) continue;
 
-    if (!isLikelyRow) continue;
+      if (requireRowHint) {
+        var vid = (n.viewId || "").toLowerCase();
+        var isLikelyRow =
+          vid.indexOf("row") !== -1 ||
+          vid.indexOf("tweet") !== -1 ||
+          vid.indexOf("post") !== -1 ||
+          n.isClickable ||
+          (n.contentDescription && n.contentDescription.length >= 45);
+        if (!isLikelyRow) continue;
+      }
 
-    var body = "";
-    if (n.text && n.text.length >= 45) {
-      body = n.text.trim();
-    } else if (n.contentDescription && n.contentDescription.length >= 45) {
-      body = cleanTalkBackPostText(n.contentDescription);
-    } else {
-      body = collectSubtreeText(n);
+      var body = "";
+      if (n.text && n.text.length >= 45) {
+        body = n.text.trim();
+      } else if (n.contentDescription && n.contentDescription.length >= 45) {
+        body = cleanTalkBackPostText(n.contentDescription);
+      } else {
+        body = collectSubtreeText(n);
+      }
+
+      if (body.length < 45) continue;
+
+      candidates.push({
+        bounds: b,
+        text: body,
+        area: w * h
+      });
     }
-
-    if (body.length < 45) continue;
-
-    candidates.push({
-      bounds: b,
-      text: body,
-      area: w * h
-    });
   }
 
-  candidates.sort(function(a, b) { return a.area - b.area; });
+  addCandidatesFrom(sourceNodes, sourceNodes === nodes);
+  if (candidates.length === 0 && sourceNodes !== nodes) {
+    addCandidatesFrom(nodes, true);
+  }
+
+  // Prefer full card containers (sorted top-to-bottom, deduplicating nested sub-boxes)
+  candidates.sort(function(a, b) { return b.area - a.area; });
   var kept = [];
   for (var ci = 0; ci < candidates.length; ci++) {
     var cand = candidates[ci];
     var overlaps = false;
     for (var kj = 0; kj < kept.length; kj++) {
-      if (overlapRatio(cand.bounds, kept[kj].bounds) > 0.55) {
+      if (overlapRatio(cand.bounds, kept[kj].bounds) > 0.5) {
         overlaps = true;
         break;
       }
@@ -437,7 +468,8 @@ function extractPosts(screen) {
 
 function onScreenUpdate(screen) {
   var threshold = Number(ext.getSetting("threshold", 48));
-  var dimPct = Number(ext.getSetting("dimOpacity", 38));
+  var dimPct = Number(ext.getSetting("dimOpacity", 34));
+  var showBorder = Boolean(ext.getSetting("showBorder", false));
   var showReasons = Boolean(ext.getSetting("showReasons", true));
   var debugAll = Boolean(ext.getSetting("debugAllPosts", false));
 
@@ -446,7 +478,7 @@ function onScreenUpdate(screen) {
 
   for (var i = 0; i < posts.length; i++) {
     var post = posts[i];
-    var cacheKey = "v1_" + ext.hash(post.text);
+    var cacheKey = "v2_" + ext.hash(post.text);
     var cached = ext.storage.get(cacheKey);
     var result;
     if (cached) {
@@ -471,6 +503,7 @@ function onScreenUpdate(screen) {
         sublabel: sub,
         badgeColor: severityColor,
         borderColor: severityColor,
+        showBorder: showBorder,
         textColor: "#FFFFFF",
         dimOpacity: dimPct / 100.0,
         badgePosition: "top_right"
@@ -481,6 +514,7 @@ function onScreenUpdate(screen) {
         sublabel: result.reasons.join(" · "),
         badgeColor: "#0284C7",
         borderColor: "#38BDF8",
+        showBorder: false,
         textColor: "#FFFFFF",
         dimOpacity: 0.0,
         badgePosition: "top_right"

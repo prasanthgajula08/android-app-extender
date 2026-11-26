@@ -46,7 +46,25 @@ class ExtensionRepository(
                 json.decodeFromString<List<InstalledExtension>>(storageFile.readText())
             }.getOrNull()
             if (loaded != null) {
-                return loaded
+                // Seamlessly upgrade bundled built-in extensions when an app update ships a newer manifest version
+                var upgraded = false
+                val migrated = loaded.map { ext ->
+                    if (!ext.isCustom) {
+                        val bundled = BuiltInExtensions.catalog.firstOrNull { it.id == ext.manifest.id }
+                        if (bundled != null && bundled.version != ext.manifest.version) {
+                            upgraded = true
+                            ext.copy(manifest = bundled)
+                        } else {
+                            ext
+                        }
+                    } else {
+                        ext
+                    }
+                }
+                if (upgraded) {
+                    persist(migrated)
+                }
+                return migrated
             }
         }
         // First launch: pre-install the X AI Slop Tagger so it's ready right out of the box

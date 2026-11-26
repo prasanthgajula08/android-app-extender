@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.appextender.app.AppExtenderApplication
 import com.appextender.app.model.ExtensionLogEntry
 import com.appextender.app.model.OverlayTag
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 class ExtenderAccessibilityService : AccessibilityService() {
 
@@ -34,6 +36,7 @@ class ExtenderAccessibilityService : AccessibilityService() {
     private var overlayView: OverlayCanvasView? = null
     private var lastForegroundPackage: String = ""
     private var pendingEvalRunnable: Runnable? = null
+    private var lastScrollEventMs: Long = 0L
     private val evalGeneration = AtomicLong(0L)
 
     override fun onServiceConnected() {
@@ -49,20 +52,49 @@ class ExtenderAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString().orEmpty()
 
         // Ignore transient system UI / keyboard events when tracking the active app
-        if (pkg.isNotBlank() && !IGNORED_PACKAGES.contains(pkg)) {
-            if (pkg != lastForegroundPackage) {
-                lastForegroundPackage = pkg
-                // Clear stale tags immediately on app switch
-                overlayView?.clearTags()
-            }
+        if (pkg.isNotBlank() && IGNORED_PACKAGES.contains(pkg)) {
+            return
         }
 
-        val delay = when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_SCROLLED -> SCROLL_DEBOUNCE_MS
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> WINDOW_DEBOUNCE_MS
-            else -> CONTENT_DEBOUNCE_MS
+        if (pkg.isNotBlank() && pkg != lastForegroundPackage) {
+            lastForegroundPackage = pkg
+            overlayView?.clearTags()
         }
-        scheduleEvaluation(delay)
+
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                val now = System.currentTimeMillis()
+                val deltaX = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) event.scrollDeltaX else 0
+                val deltaY = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) event.scrollDeltaY else 0
+                val rapidScroll = (now - lastScrollEventMs) < 95L && abs(deltaY) > 120
+                lastScrollEventMs = now
+
+                if (deltaY != 0 && abs(deltaY) <= 180 && !rapidScroll) {
+                    // Slow finger drag with exact pixel delta: shift tags immediately with 0 ms lag
+                    overlayView?.applyScrollDelta(-deltaX.toFloat(), -deltaY.toFloat())
+                    scheduleEvaluation(SCROLL_SETTLE_TRACKED_MS)
+                } else {
+                    // Fast fling or scroll without pixel delta: fade smoothly during motion,
+                    // then snap cleanly onto the settled posts so borders never drift/ghost.
+                    overlayView?.fadeOutForScroll()
+                    scheduleEvaluation(SCROLL_SETTLE_FLING_MS)
+                }
+            }
+
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                scheduleEvaluation(WINDOW_DEBOUNCE_MS)
+            }
+
+            else -> {
+                // Avoid re-triggering mid-scroll content churn while user is actively scrolling
+                val sinceScroll = System.currentTimeMillis() - lastScrollEventMs
+                if (sinceScroll < SCROLL_SETTLE_FLING_MS) {
+                    scheduleEvaluation(SCROLL_SETTLE_FLING_MS)
+                } else {
+                    scheduleEvaluation(CONTENT_DEBOUNCE_MS)
+                }
+            }
+        }
     }
 
     override fun onInterrupt() {
@@ -95,6 +127,25 @@ class ExtenderAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun findActiveAppRoot(): AccessibilityNodeInfo? {
+        val active = rootInActiveWindow
+        if (active != null) {
+            val activePkg = active.packageName?.toString().orEmpty()
+            if (activePkg.isNotBlank() && !IGNORED_PACKAGES.contains(activePkg)) {
+                return active
+            }
+        }
+        // Fallback: locate the focused TYPE_APPLICATION window when a transient overlay/toast is up
+        val appWindow = runCatching {
+            windows?.firstOrNull { win ->
+                win.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    win.root != null &&
+                    !IGNORED_PACKAGES.contains(win.root?.packageName?.toString().orEmpty())
+            }
+        }.getOrNull()
+        return appWindow?.root
+    }
+
     private fun evaluateCurrentScreen() {
         val app = application as? AppExtenderApplication ?: return
         val settings = app.preferences.settings.value
@@ -110,7 +161,7 @@ class ExtenderAccessibilityService : AccessibilityService() {
             return
         }
 
-        val root = rootInActiveWindow ?: return
+        val root = findActiveAppRoot() ?: return
         val activePackage = root.packageName?.toString().orEmpty().ifBlank { lastForegroundPackage }
 
         // Never draw overlays over our own host app
@@ -132,8 +183,10 @@ class ExtenderAccessibilityService : AccessibilityService() {
         }
 
         val (screenW, screenH) = getScreenDimensions()
-        val nodes = ArrayList<UiNodeSnapshot>(128)
-        captureNodeTree(root, parentId = -1, depth = 0, out = nodes)
+        val nodes = ArrayList<UiNodeSnapshot>(256)
+        captureNodeTree(root, parentId = -1, depth = 0, screenW = screenW, screenH = screenH, out = nodes)
+
+        val viewportBounds = detectFeedViewport(nodes, screenW, screenH)
 
         val snapshot = ScreenSnapshot(
             packageName = activePackage,
@@ -172,19 +225,57 @@ class ExtenderAccessibilityService : AccessibilityService() {
             )
 
             mainHandler.post {
-                // Only apply if a newer frame hasn't already superseded this one
                 if (evalGeneration.get() == gen) {
                     attachOverlayIfNeeded()
-                    overlayView?.updateTags(allTags)
+                    overlayView?.updateFrame(allTags, viewportBounds)
                 }
             }
         }
+    }
+
+    /**
+     * Finds the primary vertical scrollable feed container (e.g., X's timeline RecyclerView)
+     * so the overlay clips strictly inside it and never bleeds over top headers or bottom tabs.
+     */
+    private fun detectFeedViewport(
+        nodes: List<UiNodeSnapshot>,
+        screenW: Int,
+        screenH: Int
+    ): ScreenBounds {
+        val candidate = nodes
+            .filter { n ->
+                n.isScrollable &&
+                    n.bounds.width >= (screenW * 0.75f).toInt() &&
+                    n.bounds.height >= (screenH * 0.45f).toInt()
+            }
+            .maxByOrNull { it.bounds.width.toLong() * it.bounds.height.toLong() }
+
+        if (candidate != null) {
+            // Inset slightly from absolute top/bottom if the RecyclerView draws edge-to-edge behind translucent bars
+            val safeTop = candidate.bounds.top.coerceAtLeast((screenH * 0.085f).toInt())
+            val safeBottom = candidate.bounds.bottom.coerceAtMost((screenH * 0.92f).toInt())
+            return ScreenBounds(
+                left = candidate.bounds.left.coerceAtLeast(0),
+                top = safeTop,
+                right = candidate.bounds.right.coerceAtMost(screenW),
+                bottom = safeBottom
+            )
+        }
+
+        return ScreenBounds(
+            left = 0,
+            top = (screenH * 0.11f).toInt(),
+            right = screenW,
+            bottom = (screenH * 0.91f).toInt()
+        )
     }
 
     private fun captureNodeTree(
         node: AccessibilityNodeInfo?,
         parentId: Int,
         depth: Int,
+        screenW: Int,
+        screenH: Int,
         out: MutableList<UiNodeSnapshot>
     ) {
         if (node == null || out.size >= MAX_NODES || depth > MAX_DEPTH) return
@@ -192,6 +283,10 @@ class ExtenderAccessibilityService : AccessibilityService() {
 
         val rect = Rect()
         node.getBoundsInScreen(rect)
+        if (rect.width() <= 0 || rect.height() <= 0) return
+        // Skip nodes completely outside the screen vertically
+        if (rect.bottom < -screenH / 2 || rect.top > screenH + screenH / 2) return
+
         val bounds = ScreenBounds(rect.left, rect.top, rect.right, rect.bottom)
 
         val myId = out.size
@@ -220,7 +315,7 @@ class ExtenderAccessibilityService : AccessibilityService() {
         for (i in 0 until childCount) {
             if (out.size >= MAX_NODES) break
             val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-            captureNodeTree(child, parentId = myId, depth = depth + 1, out = out)
+            captureNodeTree(child, parentId = myId, depth = depth + 1, screenW = screenW, screenH = screenH, out = out)
         }
     }
 
@@ -276,11 +371,12 @@ class ExtenderAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val MAX_NODES = 320
-        private const val MAX_DEPTH = 22
-        private const val SCROLL_DEBOUNCE_MS = 55L
-        private const val WINDOW_DEBOUNCE_MS = 90L
-        private const val CONTENT_DEBOUNCE_MS = 110L
+        private const val MAX_NODES = 750
+        private const val MAX_DEPTH = 26
+        private const val SCROLL_SETTLE_TRACKED_MS = 110L
+        private const val SCROLL_SETTLE_FLING_MS = 150L
+        private const val WINDOW_DEBOUNCE_MS = 100L
+        private const val CONTENT_DEBOUNCE_MS = 130L
 
         private val IGNORED_PACKAGES = setOf(
             "com.android.systemui",

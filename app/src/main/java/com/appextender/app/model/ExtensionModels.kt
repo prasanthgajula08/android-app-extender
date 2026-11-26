@@ -113,6 +113,7 @@ data class OverlayTag(
     val badgeColorHex: String = "#DC2626",
     val textColorHex: String = "#FFFFFF",
     val borderColorHex: String = "#EF4444",
+    val showBorder: Boolean = false,
     val dimOpacity: Float = 0.25f,
     val badgePosition: String = "top_right"
 )
