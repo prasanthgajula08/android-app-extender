@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AppExtender</string>
+    <string name="accessibility_service_label">AppExtender Extension Engine</string>
+    <string name="accessibility_service_description">Reads the visible UI text and layout bounds of target apps so your installed AppExtender extensions (such as the X AI Slop Tagger) can render live tags and overlays on screen. All analysis runs locally on your device.</string>
+</resources>

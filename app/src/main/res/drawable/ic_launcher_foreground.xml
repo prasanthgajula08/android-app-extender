@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stylized puzzle piece / extension icon -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M45,28 C45,24.7 47.7,22 51,22 C54.3,22 57,24.7 57,28 L57,33 L68,33 C71.3,33 74,35.7 74,39 L74,49 L79,49 C82.3,49 85,51.7 85,55 C85,58.3 82.3,61 79,61 L74,61 L74,72 C74,75.3 71.3,78 68,78 L58,78 L58,73 C58,69.7 55.3,67 52,67 C48.7,67 46,69.7 46,73 L46,78 L36,78 C32.7,78 30,75.3 30,72 L30,61 L35,61 C38.3,61 41,58.3 41,55 C41,51.7 38.3,49 35,49 L30,49 L30,39 C30,35.7 32.7,33 36,33 L45,33 Z" />
+    <path
+        android:fillColor="#E0F2FE"
+        android:pathData="M47,47 L61,47 L61,61 L47,61 Z" />
+</vector>
