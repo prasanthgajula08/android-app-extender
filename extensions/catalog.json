@@ -1,0 +1,117 @@
+{
+  "catalogVersion": 1,
+  "extensions": [
+    {
+      "id": "checkout-card-optimizer",
+      "name": "Best Card at Checkout",
+      "version": "1.0.0",
+      "author": "AppExtender",
+      "description": "Detects checkout screens across DoorDash, Uber Eats, Amazon, Target, Costco, Instacart, Uber, airlines, hotels, and Chrome, then pops a Pixel Dynamic Island recommendation showing which credit card maximizes your points.",
+      "category": "Finance",
+      "accentColorHex": "#F59E0B",
+      "targetPackages": [
+        "com.dd.doordash",
+        "com.ubercab.eats",
+        "com.grubhub.android",
+        "com.chipotle.ordering",
+        "com.starbucks.mobilecard",
+        "com.chickfila.cfaflagship",
+        "com.mcdonalds.app",
+        "com.instacart.client",
+        "com.wholefoods.wholefoodsmarket",
+        "com.kroger.mobile",
+        "com.heb.myheb",
+        "com.amazon.mShop.android.shopping",
+        "com.target.ui",
+        "com.walmart.android",
+        "com.costco.app.android",
+        "com.bestbuy.android",
+        "com.ubercab",
+        "me.lyft.android",
+        "com.united.mobile.android",
+        "com.delta.mobile.android",
+        "com.aa.android",
+        "com.southwestairlines.mobile",
+        "com.airbnb.android",
+        "com.expedia.bookings",
+        "com.marriott.mrt",
+        "com.hilton.android.hhonors",
+        "com.android.chrome"
+      ],
+      "permissions": [
+        "ui.read",
+        "overlay.draw",
+        "storage"
+      ],
+      "settingsSchema": [
+        {
+          "key": "onlyOnCheckout",
+          "title": "Only Show on Checkout / Cart Screens",
+          "description": "ON: waits until checkout/payment text appears. OFF: shows immediately whenever you open a supported app.",
+          "type": "TOGGLE",
+          "defaultValue": "true"
+        },
+        {
+          "key": "diningCard",
+          "title": "Dining & Delivery Card (Name | Rate)",
+          "description": "Used for DoorDash, Uber Eats, Grubhub, restaurants.",
+          "type": "TEXT",
+          "defaultValue": "Amex Gold | 4x Dining"
+        },
+        {
+          "key": "groceryCard",
+          "title": "Grocery Card (Name | Rate)",
+          "description": "Used for Instacart, Kroger, H-E-B, supermarkets.",
+          "type": "TEXT",
+          "defaultValue": "Amex Gold | 4x Grocery"
+        },
+        {
+          "key": "amazonCard",
+          "title": "Amazon & Whole Foods Card (Name | Rate)",
+          "description": "Used on Amazon and Whole Foods.",
+          "type": "TEXT",
+          "defaultValue": "Prime Visa | 5% Back"
+        },
+        {
+          "key": "travelCard",
+          "title": "Travel & Rideshare Card (Name | Rate)",
+          "description": "Used for Uber, Lyft, airlines, hotels, Airbnb.",
+          "type": "TEXT",
+          "defaultValue": "Sapphire | 2x Travel"
+        },
+        {
+          "key": "costcoCard",
+          "title": "Costco / Wholesale Card (Name | Rate)",
+          "description": "Visa card for Costco and wholesale clubs.",
+          "type": "TEXT",
+          "defaultValue": "Venture X | 2x Visa"
+        },
+        {
+          "key": "targetCard",
+          "title": "Target Card (Name | Rate)",
+          "description": "Used on Target app or target.com.",
+          "type": "TEXT",
+          "defaultValue": "Target Card | 5% Off"
+        },
+        {
+          "key": "defaultCard",
+          "title": "Catch-All Card (Name | Rate)",
+          "description": "Used for Walmart, Best Buy, and general online shopping.",
+          "type": "TEXT",
+          "defaultValue": "Venture X | 2x All"
+        },
+        {
+          "key": "verticalOffsetDp",
+          "title": "Camera Alignment Fine-Tune (dp)",
+          "description": "Nudge the Dynamic Island up (-) or down (+) around your camera hole.",
+          "type": "SLIDER",
+          "defaultValue": "0",
+          "min": -12.0,
+          "max": 16.0,
+          "step": 1.0
+        }
+      ],
+      "script": "// Best Card at Checkout — Dynamic Island Credit Card Points Recommender\nvar PACKAGE_PROFILES = {\n  \"com.dd.doordash\": { name: \"DoorDash\", cat: \"dining\", color: \"#F59E0B\" },\n  \"com.ubercab.eats\": { name: \"Uber Eats\", cat: \"dining\", color: \"#F59E0B\" },\n  \"com.grubhub.android\": { name: \"Grubhub\", cat: \"dining\", color: \"#F59E0B\" },\n  \"com.chipotle.ordering\": { name: \"Chipotle\", cat: \"dining\", color: \"#F59E0B\" },\n  \"com.starbucks.mobilecard\": { name: \"Starbucks\", cat: \"dining\", color: \"#F59E0B\" },\n  \"com.chickfila.cfaflagship\": { name: \"Chick-fil-A\", cat: \"dining\", color: \"#F59E0B\" },\n  \"com.mcdonalds.app\": { name: \"McDonald's\", cat: \"dining\", color: \"#F59E0B\" },\n  \"com.instacart.client\": { name: \"Instacart\", cat: \"grocery\", color: \"#10B981\" },\n  \"com.wholefoods.wholefoodsmarket\": { name: \"Whole Foods\", cat: \"amazon\", color: \"#22D3EE\" },\n  \"com.kroger.mobile\": { name: \"Kroger\", cat: \"grocery\", color: \"#10B981\" },\n  \"com.heb.myheb\": { name: \"H-E-B\", cat: \"grocery\", color: \"#10B981\" },\n  \"com.amazon.mShop.android.shopping\": { name: \"Amazon\", cat: \"amazon\", color: \"#22D3EE\" },\n  \"com.target.ui\": { name: \"Target\", cat: \"target\", color: \"#EF4444\" },\n  \"com.walmart.android\": { name: \"Walmart\", cat: \"default\", color: \"#38BDF8\" },\n  \"com.costco.app.android\": { name: \"Costco\", cat: \"costco\", color: \"#38BDF8\" },\n  \"com.bestbuy.android\": { name: \"Best Buy\", cat: \"default\", color: \"#38BDF8\" },\n  \"com.ubercab\": { name: \"Uber\", cat: \"travel\", color: \"#60A5FA\" },\n  \"me.lyft.android\": { name: \"Lyft\", cat: \"travel\", color: \"#60A5FA\" },\n  \"com.united.mobile.android\": { name: \"United\", cat: \"travel\", color: \"#60A5FA\" },\n  \"com.delta.mobile.android\": { name: \"Delta\", cat: \"travel\", color: \"#60A5FA\" },\n  \"com.aa.android\": { name: \"American Air\", cat: \"travel\", color: \"#60A5FA\" },\n  \"com.southwestairlines.mobile\": { name: \"Southwest\", cat: \"travel\", color: \"#60A5FA\" },\n  \"com.airbnb.android\": { name: \"Airbnb\", cat: \"travel\", color: \"#60A5FA\" },\n  \"com.expedia.bookings\": { name: \"Expedia\", cat: \"travel\", color: \"#60A5FA\" },\n  \"com.marriott.mrt\": { name: \"Marriott\", cat: \"travel\", color: \"#60A5FA\" },\n  \"com.hilton.android.hhonors\": { name: \"Hilton\", cat: \"travel\", color: \"#60A5FA\" }\n};\n\nvar CHECKOUT_SIGNALS = [\n  \"place order\", \"place your order\", \"pay now\", \"confirm and pay\",\n  \"complete purchase\", \"complete order\", \"payment method\", \"order total\",\n  \"estimated total\", \"proceed to checkout\", \"continue to payment\",\n  \"pay with\", \"credit or debit\", \"google pay\", \"add a tip\",\n  \"checkout\", \"check out\", \"review your order\", \"submit order\"\n];\n\nfunction parseCardRule(raw, fallbackName, fallbackRate) {\n  var s = String(raw || \"\").trim();\n  if (s.indexOf(\"|\") !== -1) {\n    var parts = s.split(\"|\");\n    return {\n      card: (parts[0] || fallbackName).trim(),\n      rate: (parts[1] || fallbackRate).trim()\n    };\n  }\n  return { card: s || fallbackName, rate: fallbackRate };\n}\n\nfunction classifyChromeMerchant(allTextLower) {\n  if (allTextLower.indexOf(\"amazon.com\") !== -1 || allTextLower.indexOf(\"whole foods\") !== -1) {\n    return { name: \"Amazon\", cat: \"amazon\", color: \"#22D3EE\" };\n  }\n  if (allTextLower.indexOf(\"target.com\") !== -1) {\n    return { name: \"Target\", cat: \"target\", color: \"#EF4444\" };\n  }\n  if (allTextLower.indexOf(\"costco.com\") !== -1) {\n    return { name: \"Costco\", cat: \"costco\", color: \"#38BDF8\" };\n  }\n  if (allTextLower.indexOf(\"doordash\") !== -1 || allTextLower.indexOf(\"ubereats\") !== -1 || allTextLower.indexOf(\"grubhub\") !== -1 || allTextLower.indexOf(\"restaurant\") !== -1 || allTextLower.indexOf(\"delivery fee\") !== -1) {\n    return { name: \"Dining\", cat: \"dining\", color: \"#F59E0B\" };\n  }\n  if (allTextLower.indexOf(\"instacart\") !== -1 || allTextLower.indexOf(\"grocer\") !== -1 || allTextLower.indexOf(\"supermarket\") !== -1) {\n    return { name: \"Grocery\", cat: \"grocery\", color: \"#10B981\" };\n  }\n  if (allTextLower.indexOf(\"flight\") !== -1 || allTextLower.indexOf(\"airline\") !== -1 || allTextLower.indexOf(\"hotel\") !== -1 || allTextLower.indexOf(\"airbnb\") !== -1 || allTextLower.indexOf(\"check-in\") !== -1) {\n    return { name: \"Travel\", cat: \"travel\", color: \"#60A5FA\" };\n  }\n  return { name: \"Web Checkout\", cat: \"default\", color: \"#38BDF8\" };\n}\n\nfunction onScreenUpdate(screen) {\n  var pkg = screen.packageName || \"\";\n  var nodes = screen.nodes || [];\n  var onlyOnCheckout = Boolean(ext.getSetting(\"onlyOnCheckout\", true));\n  var verticalOffsetDp = Number(ext.getSetting(\"verticalOffsetDp\", 0));\n\n  var chunks = [];\n  for (var i = 0; i < nodes.length; i++) {\n    var t = (nodes[i].text || \"\").trim();\n    var cd = (nodes[i].contentDescription || \"\").trim();\n    if (t.length > 0 && t.length < 120) chunks.push(t);\n    if (cd.length > 0 && cd.length < 120) chunks.push(cd);\n  }\n  var allLower = chunks.join(\" \").toLowerCase();\n\n  var isCheckout = false;\n  for (var c = 0; c < CHECKOUT_SIGNALS.length; c++) {\n    if (allLower.indexOf(CHECKOUT_SIGNALS[c]) !== -1) {\n      isCheckout = true;\n      break;\n    }\n  }\n\n  var isChrome = (pkg === \"com.android.chrome\");\n  if ((onlyOnCheckout || isChrome) && !isCheckout) {\n    ext.hud.clear();\n    return;\n  }\n\n  var profile = isChrome ? classifyChromeMerchant(allLower) : (PACKAGE_PROFILES[pkg] || { name: \"Store\", cat: \"default\", color: \"#38BDF8\" });\n\n  var rule;\n  if (profile.cat === \"dining\") {\n    rule = parseCardRule(ext.getSetting(\"diningCard\", \"Amex Gold | 4x Dining\"), \"Amex Gold\", \"4x Dining\");\n  } else if (profile.cat === \"grocery\") {\n    rule = parseCardRule(ext.getSetting(\"groceryCard\", \"Amex Gold | 4x Grocery\"), \"Amex Gold\", \"4x Grocery\");\n  } else if (profile.cat === \"amazon\") {\n    rule = parseCardRule(ext.getSetting(\"amazonCard\", \"Prime Visa | 5% Back\"), \"Prime Visa\", \"5% Back\");\n  } else if (profile.cat === \"travel\") {\n    rule = parseCardRule(ext.getSetting(\"travelCard\", \"Sapphire | 2x Travel\"), \"Sapphire\", \"2x Travel\");\n  } else if (profile.cat === \"costco\") {\n    rule = parseCardRule(ext.getSetting(\"costcoCard\", \"Venture X | 2x Visa\"), \"Venture X\", \"2x Visa\");\n  } else if (profile.cat === \"target\") {\n    rule = parseCardRule(ext.getSetting(\"targetCard\", \"Target Card | 5% Off\"), \"Target Card\", \"5% Off\");\n  } else {\n    rule = parseCardRule(ext.getSetting(\"defaultCard\", \"Venture X | 2x All\"), \"Venture X\", \"2x All\");\n  }\n\n  var sub = isCheckout\n    ? \"Best for \" + profile.name + \" checkout\"\n    : \"Best card for \" + profile.name;\n\n  ext.hud.showPill({\n    leftText: rule.card,\n    rightText: rule.rate,\n    label: rule.card + \" · \" + rule.rate,\n    sublabel: sub,\n    badgeColor: \"#000000\",\n    textColor: \"#F8FAFC\",\n    accentColor: profile.color,\n    position: \"island\",\n    progress: -1,\n    verticalOffsetDp: verticalOffsetDp\n  });\n}"
+    }
+  ]
+}

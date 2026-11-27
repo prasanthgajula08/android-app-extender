@@ -262,6 +262,71 @@ class JsExtensionRuntimeTest {
     }
 
     @Test
+    fun remoteCatalog_checkoutCardOptimizer_parsesAndRunsInSandbox() {
+        val catalogFile = java.io.File("../extensions/catalog.json")
+        assertTrue("Expected extensions/catalog.json to exist", catalogFile.exists())
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val parsed = json.decodeFromString<com.appextender.app.model.ExtensionCatalogFile>(catalogFile.readText())
+        val manifest = parsed.extensions.firstOrNull { it.id == "checkout-card-optimizer" }
+        assertNotNull("Expected checkout-card-optimizer in catalog.json", manifest)
+
+        val runtime = JsExtensionRuntime()
+        val ext = InstalledExtension(manifest = manifest!!, enabled = true)
+
+        // 1. DoorDash checkout screen -> recommends Amex Gold | 4x Dining in Dynamic Island
+        val ddCheckout = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.dd.doordash",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                nodes = listOf(
+                    UiNodeSnapshot(id = 0, text = "Order Total $34.20", bounds = ScreenBounds(0, 400, 1080, 500)),
+                    UiNodeSnapshot(id = 1, text = "Place Order", bounds = ScreenBounds(0, 1900, 1080, 2100))
+                )
+            )
+        )
+        assertNull("Expected no error, got: ${ddCheckout.error}", ddCheckout.error)
+        assertEquals(1, ddCheckout.hudPills.size)
+        assertEquals("Amex Gold", ddCheckout.hudPills.first().leftText)
+        assertEquals("4x Dining", ddCheckout.hudPills.first().rightText)
+        assertEquals("island", ddCheckout.hudPills.first().position)
+
+        // 2. Amazon browsing (no checkout keywords) -> hidden when onlyOnCheckout = true
+        val amzBrowse = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.amazon.mShop.android.shopping",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                nodes = listOf(
+                    UiNodeSnapshot(id = 0, text = "USB-C Cable 2-Pack", bounds = ScreenBounds(0, 400, 1080, 500))
+                )
+            )
+        )
+        assertNull(amzBrowse.error)
+        assertEquals(0, amzBrowse.hudPills.size)
+
+        // 3. Chrome checkout on amazon.com -> recommends Prime Visa | 5% Back
+        val chromeAmz = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.android.chrome",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                nodes = listOf(
+                    UiNodeSnapshot(id = 0, text = "amazon.com/gp/buy/spc", bounds = ScreenBounds(0, 80, 1080, 160)),
+                    UiNodeSnapshot(id = 1, text = "Place your order", bounds = ScreenBounds(0, 1800, 1080, 2000))
+                )
+            )
+        )
+        assertNull(chromeAmz.error)
+        assertEquals(1, chromeAmz.hudPills.size)
+        assertEquals("Prime Visa", chromeAmz.hudPills.first().leftText)
+        assertEquals("5% Back", chromeAmz.hudPills.first().rightText)
+    }
+
+    @Test
     fun sandbox_abortsInfiniteLoopSafely() {
         val runtime = JsExtensionRuntime(maxExecutionMs = 150L, maxInstructions = 20_000)
         val evil = InstalledExtension(
