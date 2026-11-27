@@ -329,7 +329,6 @@ class JsExtensionRuntime(
                 val badgeColor = readString(optsArg, "badgeColor", manifest.accentColorHex)
                 val textColor = readString(optsArg, "textColor", "#FFFFFF")
                 val borderColor = readString(optsArg, "borderColor", badgeColor)
-                val showBorder = readBoolean(optsArg, "showBorder", false)
                 val dimOpacity = readFloat(optsArg, "dimOpacity", 0.25f).coerceIn(0f, 0.85f)
                 val position = readString(optsArg, "badgePosition", "top_right")
 
@@ -343,7 +342,6 @@ class JsExtensionRuntime(
                             badgeColorHex = badgeColor,
                             textColorHex = textColor,
                             borderColorHex = borderColor,
-                            showBorder = showBorder,
                             dimOpacity = dimOpacity,
                             badgePosition = position
                         )
@@ -410,16 +408,6 @@ class JsExtensionRuntime(
         return when (v) {
             is Number -> v.toFloat()
             is String -> v.toFloatOrNull() ?: fallback
-            else -> fallback
-        }
-    }
-
-    private fun readBoolean(obj: Scriptable, prop: String, fallback: Boolean): Boolean {
-        val v = ScriptableObject.getProperty(obj, prop)
-        return when (v) {
-            is Boolean -> v
-            is String -> v.equals("true", ignoreCase = true)
-            is Number -> v.toInt() != 0
             else -> fallback
         }
     }
