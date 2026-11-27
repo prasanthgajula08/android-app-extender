@@ -373,13 +373,17 @@ class JsExtensionRuntime(
                 val optsArg = args[0] as? Scriptable ?: return Undefined.instance
 
                 val label = readString(optsArg, "label", "").trim()
-                if (label.isBlank()) return Undefined.instance
                 val sublabel = readString(optsArg, "sublabel", "").trim()
-                val badgeColor = readString(optsArg, "badgeColor", "#0F172A")
+                val leftText = readString(optsArg, "leftText", "").trim()
+                val rightText = readString(optsArg, "rightText", "").trim()
+                if (label.isBlank() && leftText.isBlank() && rightText.isBlank()) return Undefined.instance
+
+                val badgeColor = readString(optsArg, "badgeColor", "#000000")
                 val textColor = readString(optsArg, "textColor", "#F8FAFC")
                 val accentColor = readString(optsArg, "accentColor", manifest.accentColorHex)
-                val position = readString(optsArg, "position", "top_center")
+                val position = readString(optsArg, "position", "island")
                 val progress = readFloat(optsArg, "progress", -1f)
+                val verticalOffsetDp = readFloat(optsArg, "verticalOffsetDp", 0f).coerceIn(-20f, 30f)
 
                 if (emittedHudPills.size < MAX_HUD_PILLS_PER_FRAME) {
                     emittedHudPills.add(
@@ -387,11 +391,14 @@ class JsExtensionRuntime(
                             extensionId = manifest.id,
                             label = label,
                             sublabel = sublabel,
+                            leftText = leftText,
+                            rightText = rightText,
                             badgeColorHex = badgeColor,
                             textColorHex = textColor,
                             accentColorHex = accentColor,
                             position = position,
-                            progress = progress
+                            progress = progress,
+                            verticalOffsetDp = verticalOffsetDp
                         )
                     )
                 }

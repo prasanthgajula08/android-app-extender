@@ -14,11 +14,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.appextender.app.AppExtenderApplication
 import com.appextender.app.BuildConfig
-import com.appextender.app.model.ExtensionRunResult
-import com.appextender.app.model.ScreenBounds
-import com.appextender.app.model.ScreenSnapshot
-import com.appextender.app.model.SessionStats
-import com.appextender.app.model.UiNodeSnapshot
 import com.appextender.app.service.ExtenderAccessibilityService
 import com.appextender.app.ui.theme.AppExtenderTheme
 import com.appextender.app.update.InstallLaunchResult
@@ -47,18 +42,12 @@ class MainActivity : ComponentActivity() {
                 val catalog by app.repository.catalog.collectAsState()
                 val settings by app.preferences.settings.collectAsState()
                 val isServiceRunning by ExtenderAccessibilityService.isRunning.collectAsState()
-                val telemetry by app.diagnostics.telemetry.collectAsState()
-                val logs by app.diagnostics.logs.collectAsState()
-                val lastSnapshot by app.diagnostics.lastCapturedSnapshot.collectAsState()
 
                 MainScreen(
                     installed = installed,
                     catalog = catalog,
                     settings = settings,
                     isServiceRunning = isServiceRunning,
-                    telemetry = telemetry,
-                    logs = logs,
-                    lastSnapshot = lastSnapshot,
                     updateStatus = updateStatus,
                     catalogRefreshing = catalogRefreshing,
                     onToggleExtension = { id, enabled ->
@@ -79,6 +68,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onUpdateExtensionSetting = { id, key, value ->
                         app.repository.updateSetting(id, key, value)
+                        ExtenderAccessibilityService.instance?.requestImmediateRefresh()
                     },
                     onSaveExtensionScript = { id, script ->
                         app.repository.updateScript(id, script)
@@ -89,8 +79,6 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this, "Reset script to default", Toast.LENGTH_SHORT).show()
                     },
                     onRefreshCatalog = { refreshCatalog() },
-                    onRunSandboxTest = { extId, postText -> runSandboxTest(extId, postText) },
-                    onClearLogs = { app.diagnostics.clearLogs() },
                     onOpenAccessibilitySettings = {
                         runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                     },
@@ -112,58 +100,6 @@ class MainActivity : ComponentActivity() {
         if (app.preferences.settings.value.autoCheckUpdates) {
             checkForUpdates(manual = false)
         }
-    }
-
-    private fun runSandboxTest(extensionId: String, postText: String): ExtensionRunResult? {
-        val app = application as AppExtenderApplication
-        val ext = app.repository.installed.value.firstOrNull { it.manifest.id == extensionId } ?: return null
-        val targetPkg = ext.manifest.targetPackages.firstOrNull { it != "*" } ?: "com.twitter.android"
-        val syntheticSnapshot = ScreenSnapshot(
-            packageName = targetPkg,
-            screenWidth = 1080,
-            screenHeight = 2400,
-            session = SessionStats(
-                packageName = targetPkg,
-                elapsedSeconds = 495L,
-                todaySeconds = 1320L,
-                swipeCount = 34,
-                todaySwipes = 96,
-                eventType = "tick"
-            ),
-            nodes = listOf(
-                UiNodeSnapshot(
-                    id = 0,
-                    parentId = -1,
-                    className = "android.widget.FrameLayout",
-                    bounds = ScreenBounds(0, 0, 1080, 2400),
-                    depth = 0,
-                    childCount = 1
-                ),
-                UiNodeSnapshot(
-                    id = 1,
-                    parentId = 0,
-                    className = "android.view.ViewGroup",
-                    viewId = "com.twitter.android:id/row",
-                    bounds = ScreenBounds(0, 320, 1080, 920),
-                    depth = 1,
-                    isClickable = true,
-                    childCount = 1
-                ),
-                UiNodeSnapshot(
-                    id = 2,
-                    parentId = 1,
-                    text = postText,
-                    className = "android.widget.TextView",
-                    viewId = "com.twitter.android:id/tweet_content_text",
-                    bounds = ScreenBounds(120, 380, 1040, 860),
-                    depth = 2,
-                    childCount = 0
-                )
-            )
-        )
-        // Clear cached scores for fresh sandbox tuning runs
-        app.jsRuntime.clearStorage(ext.manifest.id)
-        return app.jsRuntime.runExtension(ext, syntheticSnapshot)
     }
 
     private fun refreshCatalog() {

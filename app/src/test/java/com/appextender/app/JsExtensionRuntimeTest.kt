@@ -152,7 +152,7 @@ class JsExtensionRuntimeTest {
             settings = mapOf("sessionLimitMin" to "10", "showAfterSeconds" to "0")
         )
 
-        // Calm phase (2m, 8 swipes)
+        // Calm phase (2m, 8 swipes) -> compact Dynamic Island split wings
         val calm = runtime.runExtension(
             ext,
             ScreenSnapshot(
@@ -164,10 +164,12 @@ class JsExtensionRuntimeTest {
         )
         assertNull(calm.error)
         assertEquals(1, calm.hudPills.size)
-        assertTrue(calm.hudPills.first().label.contains("X · 2m 00s · 8 swipes"))
+        assertEquals("island", calm.hudPills.first().position)
+        assertEquals("2m 00s", calm.hudPills.first().leftText)
+        assertEquals("8 sw", calm.hudPills.first().rightText)
         assertEquals("#10B981", calm.hudPills.first().accentColorHex)
 
-        // Warning phase (8m / 10m = 80%)
+        // Warning phase (8m / 10m = 80%) -> expanded amber Dynamic Island
         val warn = runtime.runExtension(
             ext,
             ScreenSnapshot(
@@ -179,9 +181,10 @@ class JsExtensionRuntimeTest {
         )
         assertNull(warn.error)
         assertEquals("#F59E0B", warn.hudPills.first().accentColorHex)
-        assertTrue(warn.hudPills.first().label.contains("IG · 8m 00s"))
+        assertEquals("8m 00s", warn.hudPills.first().leftText)
+        assertTrue(warn.hudPills.first().sublabel.contains("IG"))
 
-        // Over limit phase (12m / 10m)
+        // Over limit phase (12m / 10m) -> expanded red Dynamic Island
         val over = runtime.runExtension(
             ext,
             ScreenSnapshot(
@@ -192,8 +195,9 @@ class JsExtensionRuntimeTest {
             )
         )
         assertNull(over.error)
-        assertEquals("#7F1D1D", over.hudPills.first().badgeColorHex)
-        assertTrue(over.hudPills.first().label.contains("Over limit"))
+        assertEquals("#000000", over.hudPills.first().badgeColorHex)
+        assertEquals("#EF4444", over.hudPills.first().accentColorHex)
+        assertTrue(over.hudPills.first().sublabel.contains("over limit"))
     }
 
     @Test

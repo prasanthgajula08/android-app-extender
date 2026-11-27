@@ -131,13 +131,16 @@ data class OverlayTag(
 @Serializable
 data class HudPill(
     val extensionId: String,
-    val label: String,
+    val label: String = "",
     val sublabel: String = "",
-    val badgeColorHex: String = "#0F172A",
+    val leftText: String = "",
+    val rightText: String = "",
+    val badgeColorHex: String = "#000000",
     val textColorHex: String = "#F8FAFC",
     val accentColorHex: String = "#10B981",
-    val position: String = "top_center",
-    val progress: Float = -1f
+    val position: String = "island",
+    val progress: Float = -1f,
+    val verticalOffsetDp: Float = 0f
 )
 
 data class ExtensionLogEntry(

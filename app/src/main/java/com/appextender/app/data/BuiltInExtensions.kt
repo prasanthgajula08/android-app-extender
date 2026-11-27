@@ -21,9 +21,9 @@ object BuiltInExtensions {
     fun doomscrollSpeedometer(): ExtensionManifest = ExtensionManifest(
         id = DOOMSCROLL_ID,
         name = "Doomscroll Speedometer",
-        version = "1.0.0",
+        version = "1.1.0",
         author = "AppExtender",
-        description = "Pins a sleek Dynamic-Island-style HUD pill showing live session time and swipe count across X, Instagram, YouTube, TikTok, Reddit, Threads, and Facebook. Shifts emerald → amber → red as you hit your session limit — zero scroll jitter.",
+        description = "Wraps a pure OLED Dynamic Island directly around your Pixel camera punch-hole showing live session time on the left wing and swipe count on the right wing across X, Instagram, YouTube, TikTok, Reddit, Threads, and Facebook. Smoothly expands with a breather nudge when you approach or pass your limit.",
         category = "Wellbeing",
         accentColorHex = "#10B981",
         targetPackages = listOf(
@@ -41,7 +41,7 @@ object BuiltInExtensions {
             SettingDefinition(
                 key = "sessionLimitMin",
                 title = "Session Limit (minutes)",
-                description = "Pill turns amber at 70% and red when you cross this limit.",
+                description = "Dynamic Island shifts emerald → amber (70%) → red and expands when you cross this limit.",
                 type = SettingType.SLIDER,
                 defaultValue = "10",
                 min = 1f,
@@ -50,8 +50,8 @@ object BuiltInExtensions {
             ),
             SettingDefinition(
                 key = "showAfterSeconds",
-                title = "Show Pill After (seconds)",
-                description = "Keep quick checks clean by delaying the pill (0 = show immediately).",
+                title = "Show Island After (seconds)",
+                description = "Keep quick checks invisible by delaying the island (0 = show immediately).",
                 type = SettingType.SLIDER,
                 defaultValue = "0",
                 min = 0f,
@@ -59,16 +59,26 @@ object BuiltInExtensions {
                 step = 5f
             ),
             SettingDefinition(
+                key = "verticalOffsetDp",
+                title = "Camera Alignment Fine-Tune (dp)",
+                description = "Nudge the island slightly up (-) or down (+) around your camera hole if needed.",
+                type = SettingType.SLIDER,
+                defaultValue = "0",
+                min = -12f,
+                max = 16f,
+                step = 1f
+            ),
+            SettingDefinition(
                 key = "pillPosition",
-                title = "Pill Position",
-                description = "One of: top_center, top_right, top_left, bottom_center",
+                title = "Display Mode",
+                description = "Use 'island' for camera punch-hole Dynamic Island, or 'bottom_center' for bottom pill.",
                 type = SettingType.TEXT,
-                defaultValue = "top_center"
+                defaultValue = "island"
             ),
             SettingDefinition(
                 key = "showDailyTotal",
-                title = "Show Daily Total",
-                description = "Displays cumulative time spent in the app today.",
+                title = "Show Daily Total in Expanded View",
+                description = "Displays cumulative time spent in the app today when warning/over limit.",
                 type = SettingType.TOGGLE,
                 defaultValue = "true"
             )
@@ -242,7 +252,8 @@ function onScreenUpdate(screen) {
 
   var limitMin = Math.max(1, Number(ext.getSetting("sessionLimitMin", 10)));
   var showAfterSec = Math.max(0, Number(ext.getSetting("showAfterSeconds", 0)));
-  var position = String(ext.getSetting("pillPosition", "top_center")).trim() || "top_center";
+  var verticalOffsetDp = Number(ext.getSetting("verticalOffsetDp", 0));
+  var position = String(ext.getSetting("pillPosition", "island")).trim() || "island";
   var showDaily = Boolean(ext.getSetting("showDailyTotal", true));
 
   var elapsed = Number(sess.elapsedSeconds || 0);
@@ -259,40 +270,39 @@ function onScreenUpdate(screen) {
   var ratio = Math.min(1.0, elapsed / limitSec);
 
   var timeStr = fmtDuration(elapsed);
-  var swipeStr = swipes === 1 ? "1 swipe" : swipes + " swipes";
+  var swipeCompact = swipes + " sw";
 
-  var badgeColor = "#0F172A";
+  var badgeColor = "#000000";
   var accentColor = "#10B981";
-  var prefix = "";
   var sublabel = "";
 
   if (elapsed >= limitSec) {
-    badgeColor = "#7F1D1D";
-    accentColor = "#F87171";
-    prefix = "Over limit · ";
+    badgeColor = "#000000";
+    accentColor = "#EF4444";
     var overMin = Math.max(1, Math.floor((elapsed - limitSec) / 60));
     sublabel = showDaily && todaySec >= 60
-      ? "Take a breather? · Today " + fmtMinutes(todaySec)
-      : "+" + overMin + "m past " + limitMin + "m limit · Take a breather?";
+      ? appName + " over limit · Take a breather? · Today " + fmtMinutes(todaySec)
+      : appName + " +" + overMin + "m over " + limitMin + "m limit · Take a breather?";
   } else if (ratio >= 0.70) {
-    badgeColor = "#451A03";
+    badgeColor = "#000000";
     accentColor = "#F59E0B";
     var leftSec = Math.max(1, limitSec - elapsed);
     sublabel = showDaily && todaySec >= 60
-      ? fmtDuration(leftSec) + " left · Today " + fmtMinutes(todaySec)
-      : fmtDuration(leftSec) + " left before " + limitMin + "m limit";
-  } else if (showDaily && todaySec >= 120) {
-    sublabel = "Today: " + fmtMinutes(todaySec);
+      ? appName + " · " + fmtDuration(leftSec) + " left · Today " + fmtMinutes(todaySec)
+      : appName + " · " + fmtDuration(leftSec) + " left before " + limitMin + "m limit";
   }
 
   ext.hud.showPill({
-    label: prefix + appName + " · " + timeStr + " · " + swipeStr,
+    leftText: timeStr,
+    rightText: swipeCompact,
+    label: appName + " · " + timeStr + " · " + swipeCompact,
     sublabel: sublabel,
     badgeColor: badgeColor,
     textColor: "#F8FAFC",
     accentColor: accentColor,
     position: position,
-    progress: ratio
+    progress: ratio,
+    verticalOffsetDp: verticalOffsetDp
   });
 }
 """
