@@ -4,29 +4,94 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.View
 import android.view.WindowInsets
 import com.appextender.app.model.HudPill
 import com.appextender.app.model.OverlayTag
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Lightweight single-canvas overlay rendered via TYPE_ACCESSIBILITY_OVERLAY.
- * Draws:
- * 1) Card-level OverlayTags (badges/dimmers)
- * 2) True Dynamic Island OLED capsules wrapping seamlessly around the physical punch-hole camera
- *    (plus optional bottom/floating pills for extensions that request non-island positions).
+ *
+ * Features Apple Dynamic Island-inspired spring physics wrapped directly around the
+ * hardware camera punch-hole:
+ * - Liquid spring bloom out of the physical camera circle on appear (with subtle overshoot)
+ * - Elastic collapse back into the camera circle on dismiss
+ * - Smooth spring morphing between compact split-wing and expanded alert states
+ * - Tactile micro-bounce pop when swipes or recommendations update
+ * - Smooth RGB color cross-fading for status dot, rim glow, and progress bar
+ * - Rounded-capsule clipping so text emerges cleanly from behind the camera lens
  */
 class OverlayCanvasView(context: Context) : View(context) {
+
+    /** Critically/under-damped second-order spring oscillator for liquid motion. */
+    private class SpringState(
+        var value: Float = 0f,
+        var velocity: Float = 0f,
+        var target: Float = 0f,
+        private val stiffness: Float = 260f,
+        private val dampingRatio: Float = 0.72f
+    ) {
+        private val damping: Float = 2f * dampingRatio * sqrt(stiffness)
+
+        fun snap(v: Float) {
+            value = v
+            target = v
+            velocity = 0f
+        }
+
+        fun impulse(kick: Float) {
+            velocity += kick
+        }
+
+        fun step(dt: Float): Boolean {
+            val disp = value - target
+            val accel = -stiffness * disp - damping * velocity
+            velocity += accel * dt
+            value += velocity * dt
+            if (abs(value - target) < 0.08f && abs(velocity) < 0.4f) {
+                value = target
+                velocity = 0f
+                return false
+            }
+            return true
+        }
+    }
 
     private var tags: List<OverlayTag> = emptyList()
     private var hudPills: List<HudPill> = emptyList()
     private val locationOnScreen = IntArray(2)
-
     private val density = resources.displayMetrics.density
+
+    // Dynamic Island live animation state
+    private var activeIslandPill: HudPill? = null
+    private var targetIslandPill: HudPill? = null
+    private var islandInitialized: Boolean = false
+    private var isCollapsing: Boolean = false
+    private var lastFrameUptimeMs: Long = 0L
+    private var pulseStartMs: Long = 0L
+
+    private val halfWidthSpring = SpringState(stiffness = 280f, dampingRatio = 0.72f)
+    private val heightSpring = SpringState(stiffness = 250f, dampingRatio = 0.74f)
+    private val cornerSpring = SpringState(stiffness = 260f, dampingRatio = 0.78f)
+    private val contentAlphaSpring = SpringState(stiffness = 220f, dampingRatio = 0.92f)
+    private val subAlphaSpring = SpringState(stiffness = 200f, dampingRatio = 0.92f)
+    private val progressSpring = SpringState(stiffness = 140f, dampingRatio = 0.90f)
+    private val bounceSpring = SpringState(stiffness = 380f, dampingRatio = 0.56f)
+
+    // Smooth RGB accent color channels
+    private val accentRSpring = SpringState(stiffness = 180f, dampingRatio = 0.92f)
+    private val accentGSpring = SpringState(stiffness = 180f, dampingRatio = 0.92f)
+    private val accentBSpring = SpringState(stiffness = 180f, dampingRatio = 0.92f)
+    private var accentColorInitialized = false
 
     private val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -59,15 +124,25 @@ class OverlayCanvasView(context: Context) : View(context) {
     // Dynamic Island / HUD paints
     private val islandBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        setShadowLayer(dp(10f), 0f, dp(4f), Color.argb(150, 0, 0, 0))
+        setShadowLayer(dp(11f), 0f, dp(4f), Color.argb(165, 0, 0, 0))
     }
 
     private val islandRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(1.1f)
+        strokeWidth = dp(1.15f)
+    }
+
+    private val islandInnerSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(0.75f)
+        color = Color.argb(28, 255, 255, 255)
     }
 
     private val hudDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    private val hudDotHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
 
@@ -99,6 +174,7 @@ class OverlayCanvasView(context: Context) : View(context) {
     private val accentBarRect = RectF()
     private val pillRect = RectF()
     private val hudRect = RectF()
+    private val islandClipPath = Path()
     private val progressTrackRect = RectF()
     private val progressFillRect = RectF()
     private val cutoutRectCache = RectF()
@@ -110,22 +186,79 @@ class OverlayCanvasView(context: Context) : View(context) {
     }
 
     fun updateOverlay(newTags: List<OverlayTag>, newHudPills: List<HudPill>) {
-        if (tags == newTags && hudPills == newHudPills) return
+        val prevIsland = targetIslandPill
+        val nextIsland = newHudPills.firstOrNull {
+            val p = it.position.lowercase()
+            p == "island" || p == "top_center"
+        }
+
+        if (tags == newTags && hudPills == newHudPills && prevIsland == nextIsland && !isCollapsing) {
+            return
+        }
+
         tags = newTags
         hudPills = newHudPills
-        invalidate()
+
+        if (nextIsland != null) {
+            val wasHiddenOrCollapsing = (prevIsland == null || isCollapsing)
+            val significantChange = prevIsland != null && (
+                prevIsland.extensionId != nextIsland.extensionId ||
+                    prevIsland.rightText != nextIsland.rightText ||
+                    prevIsland.accentColorHex != nextIsland.accentColorHex ||
+                    prevIsland.sublabel.isBlank() != nextIsland.sublabel.isBlank()
+                )
+
+            isCollapsing = false
+            targetIslandPill = nextIsland
+            activeIslandPill = nextIsland
+
+            if (wasHiddenOrCollapsing) {
+                // Start blooming fresh from the physical camera punch-hole circle
+                islandInitialized = false
+                pulseStartMs = SystemClock.uptimeMillis()
+            } else if (significantChange) {
+                // Tactile Apple-style elastic micro-bounce on swipe/card change/state shift
+                bounceSpring.impulse(dp(55f))
+                pulseStartMs = SystemClock.uptimeMillis()
+            }
+        } else if (activeIslandPill != null && !isCollapsing) {
+            // Gracefully collapse back into the camera punch-hole instead of snapping off
+            targetIslandPill = null
+            isCollapsing = true
+        }
+
+        lastFrameUptimeMs = SystemClock.uptimeMillis()
+        postInvalidateOnAnimation()
     }
 
     fun clearAll() {
-        if (tags.isEmpty() && hudPills.isEmpty()) return
         tags = emptyList()
         hudPills = emptyList()
-        invalidate()
+        if (activeIslandPill != null && !isCollapsing) {
+            targetIslandPill = null
+            isCollapsing = true
+            lastFrameUptimeMs = SystemClock.uptimeMillis()
+            postInvalidateOnAnimation()
+        } else if (activeIslandPill == null) {
+            invalidate()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        activeIslandPill = null
+        targetIslandPill = null
+        isCollapsing = false
+        islandInitialized = false
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (tags.isEmpty() && hudPills.isEmpty()) return
+        val hasFloating = hudPills.any {
+            val p = it.position.lowercase()
+            p != "island" && p != "top_center"
+        }
+        if (tags.isEmpty() && activeIslandPill == null && !hasFloating) return
 
         getLocationOnScreen(locationOnScreen)
         val viewW = width.toFloat()
@@ -135,9 +268,295 @@ class OverlayCanvasView(context: Context) : View(context) {
         if (tags.isNotEmpty()) {
             drawOverlayTags(canvas, viewW, viewH)
         }
-        if (hudPills.isNotEmpty()) {
-            drawHudPills(canvas, viewW, viewH)
+
+        var keepAnimating = false
+        activeIslandPill?.let { pill ->
+            keepAnimating = drawAnimatedDynamicIsland(canvas, viewW, pill)
         }
+
+        if (hasFloating) {
+            val floatingPills = hudPills.filter {
+                val p = it.position.lowercase()
+                p != "island" && p != "top_center"
+            }
+            drawFloatingPills(canvas, viewW, viewH, floatingPills)
+        }
+
+        if (keepAnimating) {
+            postInvalidateOnAnimation()
+        }
+    }
+
+    /**
+     * Renders the Apple-style Dynamic Island anchored directly around the Pixel camera punch-hole
+     * using real spring physics for bloom, morph, bounce, color cross-fade, and collapse.
+     * Returns true if another animation frame should be scheduled.
+     */
+    private fun drawAnimatedDynamicIsland(canvas: Canvas, viewW: Float, pill: HudPill): Boolean {
+        val nowMs = SystemClock.uptimeMillis()
+        val dt = if (lastFrameUptimeMs > 0L) {
+            ((nowMs - lastFrameUptimeMs) / 1000f).coerceIn(0.001f, 0.033f)
+        } else {
+            0.016f
+        }
+        lastFrameUptimeMs = nowMs
+
+        val hole = detectCameraHoleRect(viewW)
+        val holeCx = hole.centerX()
+        val holeCy = hole.centerY() + dp(pill.verticalOffsetDp)
+        val holeDiam = maxOf(hole.width(), hole.height()).coerceIn(dp(20f), dp(34f))
+        val collapsedHalfW = holeDiam / 2f + dp(2f)
+        val collapsedH = holeDiam + dp(4f)
+
+        val hasSplitWings = pill.leftText.isNotBlank() || pill.rightText.isNotBlank()
+        val leftStr = (if (hasSplitWings) pill.leftText else pill.label).take(22)
+        val rightStr = pill.rightText.take(20)
+        val subStr = pill.sublabel.take(48)
+        val hasSub = subStr.isNotBlank()
+        val hasProgress = pill.progress >= 0f
+
+        val bgColor = parseColorSafe(pill.badgeColorHex, Color.BLACK)
+        val textColor = parseColorSafe(pill.textColorHex, Color.WHITE)
+        val targetAccent = parseColorSafe(pill.accentColorHex, Color.parseColor("#10B981"))
+
+        val dotR = dp(3.6f)
+        val dotGap = dp(6f)
+        val outerPad = dp(12f)
+        val holeClearance = dp(8f)
+
+        val leftContentW = dotR * 2f + dotGap + wingTextPaint.measureText(leftStr)
+        val rightContentW = if (rightStr.isNotBlank()) wingTextPaint.measureText(rightStr) else dp(8f)
+
+        val maxWingSpan = ((viewW * 0.42f) - holeDiam / 2f).coerceAtLeast(dp(58f))
+        val compactWingSpan = maxOf(leftContentW, rightContentW) + outerPad + holeClearance
+        val subNeededHalfW = if (hasSub) (hudSublabelPaint.measureText(subStr) / 2f + outerPad * 1.35f) else 0f
+
+        val expandedTargetHalfW = maxOf(
+            holeDiam / 2f + compactWingSpan.coerceAtMost(maxWingSpan),
+            subNeededHalfW.coerceAtMost(viewW * 0.45f)
+        )
+        val compactHeight = maxOf(holeDiam + dp(8f), dp(31f))
+        val subLineH = if (hasSub) hudSublabelPaint.fontMetrics.let { it.descent - it.ascent } + dp(8f) else 0f
+        val progressExtraH = if (hasProgress) dp(7f) else 0f
+        val expandedTargetH = compactHeight + subLineH + progressExtraH
+        val expandedCornerR = if (hasSub) dp(22f) else expandedTargetH / 2f
+
+        // Seed springs from the physical camera punch-hole circle on first appear
+        if (!islandInitialized) {
+            islandInitialized = true
+            halfWidthSpring.snap(collapsedHalfW)
+            heightSpring.snap(collapsedH)
+            cornerSpring.snap(collapsedH / 2f)
+            contentAlphaSpring.snap(0f)
+            subAlphaSpring.snap(0f)
+            progressSpring.snap(if (hasProgress) pill.progress.coerceIn(0f, 1f) else 0f)
+            bounceSpring.snap(0f)
+        }
+
+        if (!accentColorInitialized) {
+            accentColorInitialized = true
+            accentRSpring.snap(Color.red(targetAccent).toFloat())
+            accentGSpring.snap(Color.green(targetAccent).toFloat())
+            accentBSpring.snap(Color.blue(targetAccent).toFloat())
+        }
+
+        // Set spring targets based on active vs collapsing state
+        if (isCollapsing) {
+            halfWidthSpring.target = collapsedHalfW
+            heightSpring.target = collapsedH
+            cornerSpring.target = collapsedH / 2f
+            contentAlphaSpring.target = 0f
+            subAlphaSpring.target = 0f
+            bounceSpring.target = 0f
+        } else {
+            halfWidthSpring.target = expandedTargetHalfW
+            heightSpring.target = expandedTargetH
+            cornerSpring.target = expandedCornerR
+            contentAlphaSpring.target = 1f
+            subAlphaSpring.target = if (hasSub) 1f else 0f
+            progressSpring.target = if (hasProgress) pill.progress.coerceIn(0f, 1f) else 0f
+            bounceSpring.target = 0f
+        }
+
+        accentRSpring.target = Color.red(targetAccent).toFloat()
+        accentGSpring.target = Color.green(targetAccent).toFloat()
+        accentBSpring.target = Color.blue(targetAccent).toFloat()
+
+        // Step all springs forward
+        var moving = false
+        moving = halfWidthSpring.step(dt) || moving
+        moving = heightSpring.step(dt) || moving
+        moving = cornerSpring.step(dt) || moving
+        moving = contentAlphaSpring.step(dt) || moving
+        moving = subAlphaSpring.step(dt) || moving
+        moving = progressSpring.step(dt) || moving
+        moving = bounceSpring.step(dt) || moving
+        moving = accentRSpring.step(dt) || moving
+        moving = accentGSpring.step(dt) || moving
+        moving = accentBSpring.step(dt) || moving
+
+        // Finish collapse cleanly once capsule has shrunk back into the camera punch-hole
+        if (isCollapsing && abs(halfWidthSpring.value - collapsedHalfW) < dp(1.5f) && contentAlphaSpring.value < 0.05f) {
+            activeIslandPill = null
+            isCollapsing = false
+            islandInitialized = false
+            return false
+        }
+
+        val currentAccent = Color.rgb(
+            accentRSpring.value.toInt().coerceIn(0, 255),
+            accentGSpring.value.toInt().coerceIn(0, 255),
+            accentBSpring.value.toInt().coerceIn(0, 255)
+        )
+
+        val bouncePx = bounceSpring.value.coerceIn(-dp(4f), dp(8f))
+        val curHalfW = (halfWidthSpring.value + bouncePx).coerceAtLeast(collapsedHalfW)
+        val curH = (heightSpring.value + bouncePx * 0.25f).coerceAtLeast(collapsedH)
+        val curCornerR = cornerSpring.value.coerceIn(dp(12f), curH / 2f)
+
+        val islandTop = (holeCy - compactHeight / 2f).coerceAtLeast(dp(2f))
+        val leftEdge = (holeCx - curHalfW).coerceAtLeast(dp(8f))
+        val rightEdge = (holeCx + curHalfW).coerceAtMost(viewW - dp(8f))
+
+        hudRect.set(leftEdge, islandTop, rightEdge, islandTop + curH)
+
+        // Subtle pulse halo for 700ms after appear / swipe / state change (0% CPU when resting)
+        val pulseAgeMs = nowMs - pulseStartMs
+        val isPulsing = !isCollapsing && pulseAgeMs in 0L..750L
+        val pulseWave = if (isPulsing) {
+            val t = pulseAgeMs / 750f
+            (sin(t * Math.PI).toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+
+        // Pure OLED capsule + crisp accent rim + ultra-subtle inner glass sheen
+        islandBgPaint.color = Color.argb(253, Color.red(bgColor), Color.green(bgColor), Color.blue(bgColor))
+        canvas.drawRoundRect(hudRect, curCornerR, curCornerR, islandBgPaint)
+
+        val rimAlpha = ((if (hasSub) 165 else 112) + (pulseWave * 70f).toInt()).coerceIn(0, 255)
+        islandRimPaint.color = Color.argb(
+            rimAlpha,
+            Color.red(currentAccent),
+            Color.green(currentAccent),
+            Color.blue(currentAccent)
+        )
+        canvas.drawRoundRect(hudRect, curCornerR, curCornerR, islandRimPaint)
+        canvas.drawRoundRect(hudRect, curCornerR, curCornerR, islandInnerSheenPaint)
+
+        // Clip all interior content strictly inside the morphing rounded capsule!
+        val cAlpha = contentAlphaSpring.value.coerceIn(0f, 1f)
+        if (cAlpha > 0.02f) {
+            islandClipPath.reset()
+            islandClipPath.addRoundRect(hudRect, curCornerR, curCornerR, Path.Direction.CW)
+            val saveCount = canvas.save()
+            canvas.clipPath(islandClipPath)
+
+            // Gentle horizontal slide-in from behind the camera hole as island blooms
+            val bloomSlide = (1f - cAlpha) * dp(12f)
+            val headerCenterY = islandTop + compactHeight / 2f
+            val wingBaseline = headerCenterY - (wingTextPaint.fontMetrics.ascent + wingTextPaint.fontMetrics.descent) / 2f
+
+            val holeLeftBound = holeCx - holeDiam / 2f - holeClearance
+            val holeRightBound = holeCx + holeDiam / 2f + holeClearance
+
+            // Left wing: pulsing status dot + left text
+            val dotCx = hudRect.left + outerPad + dotR + bloomSlide
+            if (pulseWave > 0.02f) {
+                hudDotHaloPaint.color = Color.argb(
+                    (pulseWave * 115f * cAlpha).toInt().coerceIn(0, 255),
+                    Color.red(currentAccent),
+                    Color.green(currentAccent),
+                    Color.blue(currentAccent)
+                )
+                canvas.drawCircle(dotCx, headerCenterY, dotR + dp(3.5f) * pulseWave, hudDotHaloPaint)
+            }
+            hudDotPaint.color = Color.argb(
+                (255f * cAlpha).toInt().coerceIn(0, 255),
+                Color.red(currentAccent),
+                Color.green(currentAccent),
+                Color.blue(currentAccent)
+            )
+            canvas.drawCircle(dotCx, headerCenterY, dotR, hudDotPaint)
+
+            wingTextPaint.color = Color.argb(
+                (255f * cAlpha).toInt().coerceIn(0, 255),
+                Color.red(textColor),
+                Color.green(textColor),
+                Color.blue(textColor)
+            )
+
+            val leftTextX = dotCx + dotR + dotGap
+            val leftMaxW = (holeLeftBound - leftTextX).coerceAtLeast(dp(16f))
+            if (leftStr.isNotBlank()) {
+                canvas.drawText(
+                    ellipsize(leftStr, wingTextPaint, leftMaxW),
+                    leftTextX,
+                    wingBaseline,
+                    wingTextPaint
+                )
+            }
+
+            // Right wing: right-aligned text gliding smoothly out to the right of the camera hole
+            if (rightStr.isNotBlank()) {
+                val rightMaxW = (hudRect.right - outerPad - holeRightBound).coerceAtLeast(dp(16f))
+                val drawnRight = ellipsize(rightStr, wingTextPaint, rightMaxW)
+                val drawnRightW = wingTextPaint.measureText(drawnRight)
+                val rightTextX = (hudRect.right - outerPad - drawnRightW - bloomSlide).coerceAtLeast(holeRightBound)
+                canvas.drawText(drawnRight, rightTextX, wingBaseline, wingTextPaint)
+            }
+
+            // Expanded bottom row (fades & glides gently down below the camera hole)
+            val sAlpha = (subAlphaSpring.value * cAlpha).coerceIn(0f, 1f)
+            if (hasSub && sAlpha > 0.02f) {
+                hudSublabelPaint.color = Color.argb(
+                    (228f * sAlpha).toInt().coerceIn(0, 255),
+                    Color.red(textColor),
+                    Color.green(textColor),
+                    Color.blue(textColor)
+                )
+                val subMaxW = (hudRect.width() - outerPad * 2f).coerceAtLeast(dp(60f))
+                val drawnSub = ellipsize(subStr, hudSublabelPaint, subMaxW)
+                val subW = hudSublabelPaint.measureText(drawnSub)
+                val subX = hudRect.centerX() - subW / 2f
+                val subDrop = (1f - sAlpha) * dp(6f)
+                val subTop = islandTop + compactHeight + dp(1f) - subDrop
+                val subBaseline = subTop - hudSublabelPaint.fontMetrics.ascent
+                canvas.drawText(drawnSub, subX, subBaseline, hudSublabelPaint)
+            }
+
+            // Smoothly animated progress bar inset along the bottom edge
+            if (hasProgress) {
+                val barPadH = if (hasSub) dp(18f) else dp(20f)
+                val barH = dp(2.6f)
+                val barTop = hudRect.bottom - dp(5.5f)
+                val barLeft = hudRect.left + barPadH
+                val barRight = hudRect.right - barPadH
+                val barW = (barRight - barLeft).coerceAtLeast(0f)
+
+                if (barW > dp(16f)) {
+                    hudTrackPaint.alpha = (46f * cAlpha).toInt().coerceIn(0, 255)
+                    progressTrackRect.set(barLeft, barTop, barRight, barTop + barH)
+                    canvas.drawRoundRect(progressTrackRect, dp(2f), dp(2f), hudTrackPaint)
+
+                    val clamped = progressSpring.value.coerceIn(0f, 1f)
+                    if (clamped > 0.005f) {
+                        hudProgressPaint.color = Color.argb(
+                            (255f * cAlpha).toInt().coerceIn(0, 255),
+                            Color.red(currentAccent),
+                            Color.green(currentAccent),
+                            Color.blue(currentAccent)
+                        )
+                        progressFillRect.set(barLeft, barTop, barLeft + barW * clamped, barTop + barH)
+                        canvas.drawRoundRect(progressFillRect, dp(2f), dp(2f), hudProgressPaint)
+                    }
+                }
+            }
+
+            canvas.restoreToCount(saveCount)
+        }
+
+        return moving || isPulsing
     }
 
     private fun drawOverlayTags(canvas: Canvas, viewW: Float, viewH: Float) {
@@ -257,172 +676,6 @@ class OverlayCanvasView(context: Context) : View(context) {
         }
     }
 
-    private fun drawHudPills(canvas: Canvas, viewW: Float, viewH: Float) {
-        val islandPills = hudPills.filter {
-            val p = it.position.lowercase()
-            p == "island" || p == "top_center"
-        }
-        val floatingPills = hudPills.filter {
-            val p = it.position.lowercase()
-            p != "island" && p != "top_center"
-        }
-
-        // Primary Dynamic Island anchored directly around the Pixel camera punch-hole
-        islandPills.firstOrNull()?.let { pill ->
-            drawDynamicIsland(canvas, viewW, pill)
-        }
-
-        // Any secondary/bottom pills render as standard floating capsules
-        if (floatingPills.isNotEmpty()) {
-            drawFloatingPills(canvas, viewW, viewH, floatingPills)
-        }
-    }
-
-    /**
-     * Renders a true Dynamic Island capsule centered directly over the hardware camera punch-hole.
-     * - Left wing displays status dot + leftText (e.g. live timer)
-     * - Center seamlessly absorbs the round punch-hole camera in pure OLED #000000 black
-     * - Right wing displays rightText (e.g. swipe count)
-     * - Automatically expands gracefully downward when a sublabel is present (warning / over limit)
-     */
-    private fun drawDynamicIsland(canvas: Canvas, viewW: Float, pill: HudPill) {
-        val hole = detectCameraHoleRect(viewW)
-        val holeCx = hole.centerX()
-        val holeCy = hole.centerY() + dp(pill.verticalOffsetDp)
-        val holeDiam = maxOf(hole.width(), hole.height()).coerceIn(dp(20f), dp(34f))
-
-        val hasSplitWings = pill.leftText.isNotBlank() || pill.rightText.isNotBlank()
-        val leftStr = (if (hasSplitWings) pill.leftText else pill.label).take(22)
-        val rightStr = pill.rightText.take(20)
-        val subStr = pill.sublabel.take(48)
-        val hasSub = subStr.isNotBlank()
-        val hasProgress = pill.progress >= 0f
-
-        val bgColor = parseColorSafe(pill.badgeColorHex, Color.BLACK)
-        val textColor = parseColorSafe(pill.textColorHex, Color.WHITE)
-        val accentColor = parseColorSafe(pill.accentColorHex, Color.parseColor("#10B981"))
-
-        wingTextPaint.color = textColor
-        hudSublabelPaint.color = Color.argb(
-            225,
-            Color.red(textColor),
-            Color.green(textColor),
-            Color.blue(textColor)
-        )
-
-        val dotR = dp(3.6f)
-        val dotGap = dp(6f)
-        val outerPad = dp(12f)
-        val holeClearance = dp(8f)
-
-        val leftContentW = dotR * 2f + dotGap + wingTextPaint.measureText(leftStr)
-        val rightContentW = if (rightStr.isNotBlank()) wingTextPaint.measureText(rightStr) else dp(8f)
-
-        // Keep left and right wings balanced symmetrically around the round punch-hole,
-        // while staying narrow enough in compact mode to preserve the status bar clock & battery.
-        val maxWingSpan = ((viewW * 0.42f) - holeDiam / 2f).coerceAtLeast(dp(58f))
-        val compactWingSpan = maxOf(leftContentW, rightContentW) + outerPad + holeClearance
-        val subNeededHalfW = if (hasSub) (hudSublabelPaint.measureText(subStr) / 2f + outerPad * 1.3f) else 0f
-        val halfWidth = maxOf(
-            holeDiam / 2f + compactWingSpan.coerceAtMost(maxWingSpan),
-            subNeededHalfW.coerceAtMost(viewW * 0.45f)
-        )
-
-        val compactHeight = maxOf(holeDiam + dp(8f), dp(31f))
-        val islandTop = (holeCy - compactHeight / 2f).coerceAtLeast(dp(2f))
-        val subLineH = if (hasSub) hudSublabelPaint.fontMetrics.let { it.descent - it.ascent } + dp(8f) else 0f
-        val progressExtraH = if (hasProgress) dp(7f) else 0f
-        val totalHeight = compactHeight + subLineH + progressExtraH
-
-        val leftEdge = (holeCx - halfWidth).coerceAtLeast(dp(10f))
-        val rightEdge = (holeCx + halfWidth).coerceAtMost(viewW - dp(10f))
-
-        hudRect.set(leftEdge, islandTop, rightEdge, islandTop + totalHeight)
-
-        // Pure OLED pill body + subtle accent-tinted rim so it stays crisp on both dark & light themes
-        islandBgPaint.color = Color.argb(252, Color.red(bgColor), Color.green(bgColor), Color.blue(bgColor))
-        val cornerR = if (hasSub) dp(22f) else totalHeight / 2f
-        canvas.drawRoundRect(hudRect, cornerR, cornerR, islandBgPaint)
-
-        val rimAlpha = if (hasSub) 165 else 110
-        islandRimPaint.color = Color.argb(
-            rimAlpha,
-            Color.red(accentColor),
-            Color.green(accentColor),
-            Color.blue(accentColor)
-        )
-        canvas.drawRoundRect(hudRect, cornerR, cornerR, islandRimPaint)
-
-        // Compact header row (aligned vertically with the exact center of the physical camera circle)
-        val headerCenterY = islandTop + compactHeight / 2f
-        val wingBaseline = headerCenterY - (wingTextPaint.fontMetrics.ascent + wingTextPaint.fontMetrics.descent) / 2f
-
-        val holeLeftBound = holeCx - holeDiam / 2f - holeClearance
-        val holeRightBound = holeCx + holeDiam / 2f + holeClearance
-
-        // Left wing: status dot + left text
-        val dotCx = hudRect.left + outerPad + dotR
-        hudDotPaint.color = accentColor
-        canvas.drawCircle(dotCx, headerCenterY, dotR, hudDotPaint)
-
-        val leftTextX = dotCx + dotR + dotGap
-        val leftMaxW = (holeLeftBound - leftTextX).coerceAtLeast(dp(20f))
-        if (leftStr.isNotBlank()) {
-            canvas.drawText(
-                ellipsize(leftStr, wingTextPaint, leftMaxW),
-                leftTextX,
-                wingBaseline,
-                wingTextPaint
-            )
-        }
-
-        // Right wing: right-aligned text to the right of the camera hole
-        if (rightStr.isNotBlank()) {
-            val rightMaxW = (hudRect.right - outerPad - holeRightBound).coerceAtLeast(dp(20f))
-            val drawnRight = ellipsize(rightStr, wingTextPaint, rightMaxW)
-            val drawnRightW = wingTextPaint.measureText(drawnRight)
-            val rightTextX = (hudRect.right - outerPad - drawnRightW).coerceAtLeast(holeRightBound)
-            canvas.drawText(drawnRight, rightTextX, wingBaseline, wingTextPaint)
-        }
-
-        // Expanded bottom row (below camera hole) when warning / over limit
-        if (hasSub) {
-            val subMaxW = (hudRect.width() - outerPad * 2f).coerceAtLeast(dp(60f))
-            val drawnSub = ellipsize(subStr, hudSublabelPaint, subMaxW)
-            val subW = hudSublabelPaint.measureText(drawnSub)
-            val subX = hudRect.centerX() - subW / 2f
-            val subTop = islandTop + compactHeight + dp(1f)
-            val subBaseline = subTop - hudSublabelPaint.fontMetrics.ascent
-            canvas.drawText(drawnSub, subX, subBaseline, hudSublabelPaint)
-        }
-
-        // Sleek glowing progress bar inset along bottom edge of the Dynamic Island
-        if (hasProgress) {
-            val barPadH = if (hasSub) dp(18f) else dp(20f)
-            val barH = dp(2.6f)
-            val barTop = hudRect.bottom - dp(5.5f)
-            val barLeft = hudRect.left + barPadH
-            val barRight = hudRect.right - barPadH
-            val barW = (barRight - barLeft).coerceAtLeast(0f)
-
-            if (barW > dp(16f)) {
-                progressTrackRect.set(barLeft, barTop, barRight, barTop + barH)
-                canvas.drawRoundRect(progressTrackRect, dp(2f), dp(2f), hudTrackPaint)
-
-                val clamped = pill.progress.coerceIn(0f, 1f)
-                if (clamped > 0.005f) {
-                    hudProgressPaint.color = accentColor
-                    progressFillRect.set(barLeft, barTop, barLeft + barW * clamped, barTop + barH)
-                    canvas.drawRoundRect(progressFillRect, dp(2f), dp(2f), hudProgressPaint)
-                }
-            }
-        }
-    }
-
-    /**
-     * Locates the exact pixel bounding box of the hardware round camera punch-hole on Pixel & modern
-     * Android devices via API 31+ DisplayCutout.cutoutPath, falling back to boundingRectTop.
-     */
     private fun detectCameraHoleRect(viewW: Float): RectF {
         val locX = locationOnScreen[0].toFloat()
         val locY = locationOnScreen[1].toFloat()
@@ -442,7 +695,6 @@ class OverlayCanvasView(context: Context) : View(context) {
                     val w = right - left
                     val h = bottom - top
 
-                    // If OEM path bridges to y=0, isolate the round lens at the bottom of the cutout
                     return if (top <= dp(2f) && h > w * 1.15f) {
                         val lensBottom = bottom - dp(2f)
                         RectF(left, (lensBottom - w).coerceAtLeast(dp(4f)), right, lensBottom)
@@ -464,7 +716,6 @@ class OverlayCanvasView(context: Context) : View(context) {
             }
         }
 
-        // Fallback for cutout-less screens: neat top-center position
         val fallbackDiam = dp(24f)
         val cx = viewW / 2f
         val top = dp(10f)
