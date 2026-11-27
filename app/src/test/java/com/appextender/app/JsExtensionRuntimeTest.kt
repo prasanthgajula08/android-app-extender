@@ -166,7 +166,13 @@ class JsExtensionRuntimeTest {
                 screenHeight = 2400,
                 nodes = listOf(
                     UiNodeSnapshot(id = 0, text = "Order Total $34.20", bounds = ScreenBounds(0, 400, 1080, 500)),
-                    UiNodeSnapshot(id = 1, text = "Place Order", bounds = ScreenBounds(0, 1900, 1080, 2100))
+                    UiNodeSnapshot(
+                        id = 1,
+                        text = "Place Order",
+                        isClickable = true,
+                        className = "android.widget.Button",
+                        bounds = ScreenBounds(0, 1900, 1080, 2100)
+                    )
                 )
             )
         )
@@ -175,6 +181,56 @@ class JsExtensionRuntimeTest {
         assertEquals("Amex Gold", ddCheckout.hudPills.first().leftText)
         assertEquals("4x · 6.0%", ddCheckout.hudPills.first().rightText)
         assertEquals("island", ddCheckout.hudPills.first().position)
+
+        // Chrome showing Antigravity chat prose discussing checkout words -> MUST NOT trigger
+        val antigravityWebChat = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.android.chrome",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                nodes = listOf(
+                    UiNodeSnapshot(
+                        id = 0,
+                        viewId = "com.android.chrome:id/url_bar",
+                        text = "antigravity.example/chat",
+                        bounds = ScreenBounds(0, 80, 1080, 160)
+                    ),
+                    UiNodeSnapshot(
+                        id = 1,
+                        text = "Detects checkout screens like Place Order, Order Total, Payment Method on amazon.com",
+                        bounds = ScreenBounds(0, 400, 1080, 700)
+                    )
+                )
+            )
+        )
+        assertNull(antigravityWebChat.error)
+        assertEquals(0, antigravityWebChat.hudPills.size)
+
+        // Chrome on an arbitrary non-checkout webpage mentioning checkout prose -> MUST NOT trigger
+        val randomBlogProse = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.android.chrome",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                nodes = listOf(
+                    UiNodeSnapshot(
+                        id = 0,
+                        viewId = "com.android.chrome:id/url_bar",
+                        text = "myblog.io/article",
+                        bounds = ScreenBounds(0, 80, 1080, 160)
+                    ),
+                    UiNodeSnapshot(
+                        id = 1,
+                        text = "Best card at checkout when you see Place Order or Payment Method",
+                        bounds = ScreenBounds(0, 400, 1080, 700)
+                    )
+                )
+            )
+        )
+        assertNull(randomBlogProse.error)
+        assertEquals(0, randomBlogProse.hudPills.size)
 
         val amzBrowse = runtime.runExtension(
             ext,
@@ -197,8 +253,19 @@ class JsExtensionRuntimeTest {
                 screenWidth = 1080,
                 screenHeight = 2400,
                 nodes = listOf(
-                    UiNodeSnapshot(id = 0, text = "amazon.com/gp/buy/spc", bounds = ScreenBounds(0, 80, 1080, 160)),
-                    UiNodeSnapshot(id = 1, text = "Place your order", bounds = ScreenBounds(0, 1800, 1080, 2000))
+                    UiNodeSnapshot(
+                        id = 0,
+                        viewId = "com.android.chrome:id/url_bar",
+                        text = "amazon.com/gp/buy/spc",
+                        bounds = ScreenBounds(0, 80, 1080, 160)
+                    ),
+                    UiNodeSnapshot(
+                        id = 1,
+                        text = "Place your order",
+                        isClickable = true,
+                        className = "android.widget.Button",
+                        bounds = ScreenBounds(0, 1800, 1080, 2000)
+                    )
                 )
             )
         )
@@ -223,7 +290,13 @@ class JsExtensionRuntimeTest {
                 screenWidth = 1080,
                 screenHeight = 2400,
                 nodes = listOf(
-                    UiNodeSnapshot(id = 0, text = "Checkout", bounds = ScreenBounds(0, 1800, 1080, 2000))
+                    UiNodeSnapshot(
+                        id = 0,
+                        text = "Checkout",
+                        isClickable = true,
+                        className = "android.widget.Button",
+                        bounds = ScreenBounds(0, 1800, 1080, 2000)
+                    )
                 )
             )
         )
