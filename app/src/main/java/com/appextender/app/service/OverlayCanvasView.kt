@@ -78,6 +78,8 @@ class OverlayCanvasView(context: Context) : View(context) {
     private var isCollapsing: Boolean = false
     private var lastFrameUptimeMs: Long = 0L
     private var pulseStartMs: Long = 0L
+    private var lastBounceMs: Long = 0L
+    private var pendingCollapseRunnable: Runnable? = null
 
     private val halfWidthSpring = SpringState(stiffness = 280f, dampingRatio = 0.72f)
     private val heightSpring = SpringState(stiffness = 250f, dampingRatio = 0.74f)
@@ -200,31 +202,51 @@ class OverlayCanvasView(context: Context) : View(context) {
         hudPills = newHudPills
 
         if (nextIsland != null) {
-            val wasHiddenOrCollapsing = (prevIsland == null || isCollapsing)
-            val significantChange = prevIsland != null && (
+            // Cancel any pending brief-flicker collapse
+            pendingCollapseRunnable?.let { removeCallbacks(it) }
+            pendingCollapseRunnable = null
+
+            val wasCompletelyHidden = (activeIslandPill == null)
+            val significantChange = prevIsland != null && !isCollapsing && (
                 prevIsland.extensionId != nextIsland.extensionId ||
+                    prevIsland.leftText != nextIsland.leftText && prevIsland.extensionId != "doomscroll-speedometer" ||
                     prevIsland.rightText != nextIsland.rightText ||
                     prevIsland.accentColorHex != nextIsland.accentColorHex ||
                     prevIsland.sublabel.isBlank() != nextIsland.sublabel.isBlank()
                 )
 
+            val wasCollapsing = isCollapsing
             isCollapsing = false
             targetIslandPill = nextIsland
             activeIslandPill = nextIsland
 
-            if (wasHiddenOrCollapsing) {
-                // Start blooming fresh from the physical camera punch-hole circle
+            val now = SystemClock.uptimeMillis()
+            if (wasCompletelyHidden) {
+                // Bloom fresh out of the physical camera punch-hole circle
                 islandInitialized = false
-                pulseStartMs = SystemClock.uptimeMillis()
-            } else if (significantChange) {
-                // Tactile Apple-style elastic micro-bounce on swipe/card change/state shift
-                bounceSpring.impulse(dp(55f))
-                pulseStartMs = SystemClock.uptimeMillis()
+                pulseStartMs = now
+                lastBounceMs = now
+            } else if (!wasCollapsing && significantChange && (now - lastBounceMs) >= 650L) {
+                // Tactile Apple-style elastic micro-bounce on meaningful updates only
+                bounceSpring.impulse(dp(45f))
+                pulseStartMs = now
+                lastBounceMs = now
             }
-        } else if (activeIslandPill != null && !isCollapsing) {
-            // Gracefully collapse back into the camera punch-hole instead of snapping off
+        } else if (activeIslandPill != null && !isCollapsing && pendingCollapseRunnable == null) {
+            // Grace delay (420ms) before collapsing on empty frames so transient WebView/scroll
+            // redraws (e.g. Amazon checkout) never trigger a collapse + re-bloom loop.
+            val runnable = Runnable {
+                pendingCollapseRunnable = null
+                if (targetIslandPill == null && activeIslandPill != null && !isCollapsing) {
+                    isCollapsing = true
+                    lastFrameUptimeMs = SystemClock.uptimeMillis()
+                    postInvalidateOnAnimation()
+                }
+            }
             targetIslandPill = null
-            isCollapsing = true
+            pendingCollapseRunnable = runnable
+            postDelayed(runnable, 420L)
+            return
         }
 
         lastFrameUptimeMs = SystemClock.uptimeMillis()
@@ -234,6 +256,8 @@ class OverlayCanvasView(context: Context) : View(context) {
     fun clearAll() {
         tags = emptyList()
         hudPills = emptyList()
+        pendingCollapseRunnable?.let { removeCallbacks(it) }
+        pendingCollapseRunnable = null
         if (activeIslandPill != null && !isCollapsing) {
             targetIslandPill = null
             isCollapsing = true
@@ -246,6 +270,8 @@ class OverlayCanvasView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        pendingCollapseRunnable?.let { removeCallbacks(it) }
+        pendingCollapseRunnable = null
         activeIslandPill = null
         targetIslandPill = null
         isCollapsing = false
