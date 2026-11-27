@@ -1,6 +1,7 @@
 package com.appextender.app
 
 import com.appextender.app.data.BuiltInExtensions
+import com.appextender.app.model.ExtensionCatalogFile
 import com.appextender.app.model.ExtensionManifest
 import com.appextender.app.model.InstalledExtension
 import com.appextender.app.model.ScreenBounds
@@ -9,138 +10,19 @@ import com.appextender.app.model.SessionStats
 import com.appextender.app.model.UiNodeSnapshot
 import com.appextender.app.runtime.JsExtensionRuntime
 import com.appextender.app.service.AppSessionTracker
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class JsExtensionRuntimeTest {
 
-    private fun buildXSnapshot(vararg posts: String): ScreenSnapshot {
-        val nodes = mutableListOf(
-            UiNodeSnapshot(
-                id = 0,
-                parentId = -1,
-                className = "android.widget.FrameLayout",
-                bounds = ScreenBounds(0, 0, 1080, 2400),
-                depth = 0,
-                childCount = posts.size
-            )
-        )
-        var nextId = 1
-        posts.forEachIndexed { idx, postText ->
-            val top = 260 + idx * 520
-            val bottom = top + 460
-            val rowId = nextId++
-            val textId = nextId++
-            nodes.add(
-                UiNodeSnapshot(
-                    id = rowId,
-                    parentId = 0,
-                    className = "android.view.ViewGroup",
-                    viewId = "com.twitter.android:id/row",
-                    bounds = ScreenBounds(0, top, 1080, bottom),
-                    depth = 1,
-                    isClickable = true,
-                    childCount = 1
-                )
-            )
-            nodes.add(
-                UiNodeSnapshot(
-                    id = textId,
-                    parentId = rowId,
-                    text = postText,
-                    className = "android.widget.TextView",
-                    viewId = "com.twitter.android:id/tweet_content_text",
-                    bounds = ScreenBounds(120, top + 40, 1040, bottom - 40),
-                    depth = 2,
-                    childCount = 0
-                )
-            )
-        }
-        return ScreenSnapshot(
-            packageName = "com.twitter.android",
-            screenWidth = 1080,
-            screenHeight = 2400,
-            nodes = nodes
-        )
-    }
-
     @Test
-    fun xSlopExtension_tagsClassicAiSlopAndSkipsHumanPost() {
-        val runtime = JsExtensionRuntime()
-        val ext = InstalledExtension(manifest = BuiltInExtensions.xAiSlopTagger(), enabled = true)
-
-        val slopPost = """
-            Most people don't realize this about AI agents.
-            It's not just about automating workflows — it's about unlocking a paradigm shift that will elevate your career.
-            Here's the breakdown 🧵👇
-            🚀 Speed: Ship 10x faster
-            💡 Clarity: Seamless systems
-            🔥 Leverage: Unfair advantage
-            Bookmark this and follow me for more!
-        """.trimIndent()
-
-        val humanPost = "just burnt my toast again lol why do I even bother setting the dial past 2"
-
-        val result = runtime.runExtension(ext, buildXSnapshot(slopPost, humanPost))
-
-        assertNull("Expected no runtime error, got: ${result.error}", result.error)
-        assertEquals("Expected exactly 1 slop post tagged", 1, result.tags.size)
-        val tag = result.tags.first()
-        assertTrue("Expected AI Slop badge label, got: ${tag.label}", tag.label.contains("AI"))
-        assertTrue("Expected non-empty matched reasons", tag.sublabel.isNotBlank())
-    }
-
-    @Test
-    fun linkedInSlopExtension_tagsBroetryPost() {
-        val runtime = JsExtensionRuntime()
-        val ext = InstalledExtension(manifest = BuiltInExtensions.linkedInAiSlopTagger(), enabled = true)
-        val snap = ScreenSnapshot(
-            packageName = "com.linkedin.android",
-            screenWidth = 1080,
-            screenHeight = 2400,
-            nodes = listOf(
-                UiNodeSnapshot(
-                    id = 0,
-                    parentId = -1,
-                    text = "I'm humbled to share what losing my keys taught me about B2B SaaS.\n\nIt's not just about locks — it's about synergy.\n\nAgree?",
-                    bounds = ScreenBounds(0, 300, 1080, 900)
-                )
-            )
-        )
-        val result = runtime.runExtension(ext, snap)
-        assertNull(result.error)
-        assertEquals(1, result.tags.size)
-        assertTrue(result.tags.first().label.contains("LinkedIn Slop"))
-    }
-
-    @Test
-    fun universalKeywordTagger_matchesConfiguredWordsAcrossApps() {
-        val runtime = JsExtensionRuntime()
-        val ext = InstalledExtension(
-            manifest = BuiltInExtensions.universalKeywordTagger(),
-            enabled = true,
-            settings = mapOf("keywords" to "spoiler, promo")
-        )
-        val snap = ScreenSnapshot(
-            packageName = "com.reddit.frontpage",
-            screenWidth = 1080,
-            screenHeight = 2400,
-            nodes = listOf(
-                UiNodeSnapshot(
-                    id = 0,
-                    parentId = -1,
-                    text = "Huge finale spoiler inside this thread",
-                    bounds = ScreenBounds(20, 300, 1060, 520)
-                )
-            )
-        )
-        val result = runtime.runExtension(ext, snap)
-        assertNull(result.error)
-        assertEquals(1, result.tags.size)
-        assertTrue(result.tags.first().sublabel.contains("spoiler"))
+    fun builtInCatalog_containsOnlyDoomscrollSpeedometer() {
+        assertEquals(listOf(BuiltInExtensions.DOOMSCROLL_ID), BuiltInExtensions.catalog.map { it.id })
     }
 
     @Test
@@ -156,7 +38,6 @@ class JsExtensionRuntimeTest {
             )
         )
 
-        // Calm phase (2m, 8 swipes) -> compact Dynamic Island split wings
         val calm = runtime.runExtension(
             ext,
             ScreenSnapshot(
@@ -173,7 +54,6 @@ class JsExtensionRuntimeTest {
         assertEquals("8 sw", calm.hudPills.first().rightText)
         assertEquals("#10B981", calm.hudPills.first().accentColorHex)
 
-        // Warning phase (8m / 10m = 80%) -> expanded amber Dynamic Island
         val warn = runtime.runExtension(
             ext,
             ScreenSnapshot(
@@ -188,7 +68,6 @@ class JsExtensionRuntimeTest {
         assertEquals("8m 00s", warn.hudPills.first().leftText)
         assertTrue(warn.hudPills.first().sublabel.contains("IG"))
 
-        // Over limit phase (12m / 10m) -> expanded red Dynamic Island
         val over = runtime.runExtension(
             ext,
             ScreenSnapshot(
@@ -215,10 +94,8 @@ class JsExtensionRuntimeTest {
         tracker.onForegroundApp("com.twitter.android")
         now += 5_000L
         tracker.onScrollEvent("com.twitter.android")
-        // Rapid burst within 400ms counts as same swipe
         now += 100L
         tracker.onScrollEvent("com.twitter.android")
-        // Next swipe after 500ms counts as swipe #2
         now += 500L
         tracker.onScrollEvent("com.twitter.android")
 
@@ -226,7 +103,6 @@ class JsExtensionRuntimeTest {
         assertEquals(2, snap1.swipeCount)
         assertEquals(5L, snap1.elapsedSeconds)
 
-        // Leave app for 3 minutes -> session resets, today totals persist
         tracker.onPauseAll()
         now += 180_000L
         tracker.onForegroundApp("com.twitter.android")
@@ -238,7 +114,7 @@ class JsExtensionRuntimeTest {
 
     @Test
     fun appSessionTracker_persistsAcrossAppUpdateRestart() {
-        val tempFile = java.io.File.createTempFile("session_stats_test", ".json")
+        val tempFile = File.createTempFile("session_stats_test", ".json")
         tempFile.deleteOnExit()
         tempFile.delete()
 
@@ -251,7 +127,6 @@ class JsExtensionRuntimeTest {
         tracker1.onScrollEvent("com.instagram.android")
         tracker1.flushAndSave()
 
-        // Simulate app update / process restart 20 seconds later
         now += 20_000L
         val tracker2 = AppSessionTracker(storageFile = tempFile, clockMs = { now })
         val restored = tracker2.snapshot("com.instagram.android", "window")
@@ -263,10 +138,10 @@ class JsExtensionRuntimeTest {
 
     @Test
     fun remoteCatalog_checkoutCardOptimizer_parsesAndRunsInSandbox() {
-        val catalogFile = java.io.File("../extensions/catalog.json")
+        val catalogFile = File("../extensions/catalog.json")
         assertTrue("Expected extensions/catalog.json to exist", catalogFile.exists())
-        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-        val parsed = json.decodeFromString<com.appextender.app.model.ExtensionCatalogFile>(catalogFile.readText())
+        val json = Json { ignoreUnknownKeys = true }
+        val parsed = json.decodeFromString<ExtensionCatalogFile>(catalogFile.readText())
         val manifest = parsed.extensions.firstOrNull { it.id == "checkout-card-optimizer" }
         assertNotNull("Expected checkout-card-optimizer in catalog.json", manifest)
 
@@ -281,12 +156,8 @@ class JsExtensionRuntimeTest {
                 "card_robinhood_gold_card" to "false"
             )
         )
-        assertTrue(
-            "Expected all 27 Credit Auto card toggles in settingsSchema",
-            manifest.settingsSchema.count { it.key.startsWith("card_") } == 27
-        )
+        assertEquals(27, manifest.settingsSchema.count { it.key.startsWith("card_") })
 
-        // 1. DoorDash checkout screen -> recommends Amex Gold (4x * 1.5c = 6.0%)
         val ddCheckout = runtime.runExtension(
             ext,
             ScreenSnapshot(
@@ -305,7 +176,6 @@ class JsExtensionRuntimeTest {
         assertEquals("4x · 6.0%", ddCheckout.hudPills.first().rightText)
         assertEquals("island", ddCheckout.hudPills.first().position)
 
-        // 2. Amazon browsing (no checkout keywords) -> hidden when onlyOnCheckout = true
         val amzBrowse = runtime.runExtension(
             ext,
             ScreenSnapshot(
@@ -320,7 +190,6 @@ class JsExtensionRuntimeTest {
         assertNull(amzBrowse.error)
         assertEquals(0, amzBrowse.hudPills.size)
 
-        // 3. Chrome checkout on amazon.com -> recommends Prime Visa (5%) when owned
         val chromeAmz = runtime.runExtension(
             ext,
             ScreenSnapshot(
@@ -338,7 +207,6 @@ class JsExtensionRuntimeTest {
         assertEquals("Prime Visa", chromeAmz.hudPills.first().leftText)
         assertEquals("5%", chromeAmz.hudPills.first().rightText)
 
-        // 4. Costco enforces Visa-only (Amex Gold skipped; Venture X 2x*1.3c=2.6% wins)
         val costcoExt = ext.copy(
             settings = mapOf(
                 "card_amex_gold" to "true",
@@ -377,7 +245,7 @@ class JsExtensionRuntimeTest {
                 script = "function onScreenUpdate(screen) { while (true) {} }"
             )
         )
-        val result = runtime.runExtension(evil, buildXSnapshot("hello world"))
+        val result = runtime.runExtension(evil, ScreenSnapshot("com.example.app", 1080, 2400))
         assertNotNull("Expected timeout/budget error", result.error)
     }
 
@@ -399,7 +267,7 @@ class JsExtensionRuntimeTest {
                 """.trimIndent()
             )
         )
-        val result = runtime.runExtension(evil, buildXSnapshot("hello world"))
+        val result = runtime.runExtension(evil, ScreenSnapshot("com.example.app", 1080, 2400))
         assertNotNull("Expected sandbox to reject java.lang.Runtime", result.error)
     }
 }

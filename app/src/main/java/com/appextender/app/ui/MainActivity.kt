@@ -36,6 +36,11 @@ class MainActivity : ComponentActivity() {
 
         val app = application as AppExtenderApplication
 
+        // Silently sync remote Store catalog on launch so remote extensions appear automatically
+        lifecycleScope.launch {
+            app.repository.refreshRemoteCatalog(app.preferences.settings.value.catalogUrl)
+        }
+
         setContent {
             AppExtenderTheme {
                 val installed by app.repository.installed.collectAsState()

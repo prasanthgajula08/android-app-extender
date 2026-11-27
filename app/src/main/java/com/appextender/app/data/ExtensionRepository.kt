@@ -85,18 +85,11 @@ class ExtensionRepository(
                 return migrated
             }
         }
-        // First launch: pre-install Doomscroll Speedometer + X AI Slop Tagger
+        // First launch: pre-install Doomscroll Speedometer
         prefs.edit().putBoolean("seeded_doomscroll_v1", true).apply()
         val initial = listOf(
             InstalledExtension(
                 manifest = BuiltInExtensions.doomscrollSpeedometer(),
-                enabled = true,
-                settings = emptyMap(),
-                installedAtMs = System.currentTimeMillis(),
-                isCustom = false
-            ),
-            InstalledExtension(
-                manifest = BuiltInExtensions.xAiSlopTagger(),
                 enabled = true,
                 settings = emptyMap(),
                 installedAtMs = System.currentTimeMillis(),
