@@ -271,9 +271,22 @@ class JsExtensionRuntimeTest {
         assertNotNull("Expected checkout-card-optimizer in catalog.json", manifest)
 
         val runtime = JsExtensionRuntime()
-        val ext = InstalledExtension(manifest = manifest!!, enabled = true)
+        val ext = InstalledExtension(
+            manifest = manifest!!,
+            enabled = true,
+            settings = mapOf(
+                "card_amazon_prime_visa" to "true",
+                "card_amex_gold" to "true",
+                "card_capital_one_venture_x" to "true",
+                "card_robinhood_gold_card" to "false"
+            )
+        )
+        assertTrue(
+            "Expected all 27 Credit Auto card toggles in settingsSchema",
+            manifest.settingsSchema.count { it.key.startsWith("card_") } == 27
+        )
 
-        // 1. DoorDash checkout screen -> recommends Amex Gold | 4x Dining in Dynamic Island
+        // 1. DoorDash checkout screen -> recommends Amex Gold (4x * 1.5c = 6.0%)
         val ddCheckout = runtime.runExtension(
             ext,
             ScreenSnapshot(
@@ -289,7 +302,7 @@ class JsExtensionRuntimeTest {
         assertNull("Expected no error, got: ${ddCheckout.error}", ddCheckout.error)
         assertEquals(1, ddCheckout.hudPills.size)
         assertEquals("Amex Gold", ddCheckout.hudPills.first().leftText)
-        assertEquals("4x Dining", ddCheckout.hudPills.first().rightText)
+        assertEquals("4x · 6.0%", ddCheckout.hudPills.first().rightText)
         assertEquals("island", ddCheckout.hudPills.first().position)
 
         // 2. Amazon browsing (no checkout keywords) -> hidden when onlyOnCheckout = true
@@ -307,7 +320,7 @@ class JsExtensionRuntimeTest {
         assertNull(amzBrowse.error)
         assertEquals(0, amzBrowse.hudPills.size)
 
-        // 3. Chrome checkout on amazon.com -> recommends Prime Visa | 5% Back
+        // 3. Chrome checkout on amazon.com -> recommends Prime Visa (5%) when owned
         val chromeAmz = runtime.runExtension(
             ext,
             ScreenSnapshot(
@@ -323,7 +336,32 @@ class JsExtensionRuntimeTest {
         assertNull(chromeAmz.error)
         assertEquals(1, chromeAmz.hudPills.size)
         assertEquals("Prime Visa", chromeAmz.hudPills.first().leftText)
-        assertEquals("5% Back", chromeAmz.hudPills.first().rightText)
+        assertEquals("5%", chromeAmz.hudPills.first().rightText)
+
+        // 4. Costco enforces Visa-only (Amex Gold skipped; Venture X 2x*1.3c=2.6% wins)
+        val costcoExt = ext.copy(
+            settings = mapOf(
+                "card_amex_gold" to "true",
+                "card_capital_one_venture_x" to "true",
+                "card_amazon_prime_visa" to "false",
+                "card_chase_sapphire_preferred" to "false",
+                "card_chase_freedom_unlimited" to "false"
+            )
+        )
+        val costco = runtime.runExtension(
+            costcoExt,
+            ScreenSnapshot(
+                packageName = "com.costco.app.android",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                nodes = listOf(
+                    UiNodeSnapshot(id = 0, text = "Checkout", bounds = ScreenBounds(0, 1800, 1080, 2000))
+                )
+            )
+        )
+        assertNull(costco.error)
+        assertEquals(1, costco.hudPills.size)
+        assertEquals("Venture X", costco.hudPills.first().leftText)
     }
 
     @Test
