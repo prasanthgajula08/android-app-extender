@@ -21,9 +21,9 @@ object BuiltInExtensions {
     fun doomscrollSpeedometer(): ExtensionManifest = ExtensionManifest(
         id = DOOMSCROLL_ID,
         name = "Doomscroll Speedometer",
-        version = "1.1.0",
+        version = "1.1.1",
         author = "AppExtender",
-        description = "Wraps a pure OLED Dynamic Island directly around your Pixel camera punch-hole showing live session time on the left wing and swipe count on the right wing across X, Instagram, YouTube, TikTok, Reddit, Threads, and Facebook. Smoothly expands with a breather nudge when you approach or pass your limit.",
+        description = "Wraps a pure OLED Dynamic Island directly around your Pixel camera punch-hole showing live session time on the left wing and swipe count on the right wing across X, Instagram, YouTube, TikTok, Reddit, Threads, and Facebook. Persists across app updates & restarts.",
         category = "Wellbeing",
         accentColorHex = "#10B981",
         targetPackages = listOf(
@@ -39,13 +39,20 @@ object BuiltInExtensions {
         permissions = listOf("ui.read", "overlay.draw", "storage"),
         settingsSchema = listOf(
             SettingDefinition(
+                key = "dailyCumulativeMode",
+                title = "Track Daily Total Per App",
+                description = "ON: keeps counting your cumulative daily time & swipes per app all day. OFF: resets per session after 2 min away.",
+                type = SettingType.TOGGLE,
+                defaultValue = "true"
+            ),
+            SettingDefinition(
                 key = "sessionLimitMin",
-                title = "Session Limit (minutes)",
+                title = "Limit Alert (minutes)",
                 description = "Dynamic Island shifts emerald → amber (70%) → red and expands when you cross this limit.",
                 type = SettingType.SLIDER,
-                defaultValue = "10",
+                defaultValue = "15",
                 min = 1f,
-                max = 60f,
+                max = 90f,
                 step = 1f
             ),
             SettingDefinition(
@@ -250,17 +257,19 @@ function onScreenUpdate(screen) {
   var sess = screen.session;
   if (!sess) return;
 
-  var limitMin = Math.max(1, Number(ext.getSetting("sessionLimitMin", 10)));
+  var dailyMode = Boolean(ext.getSetting("dailyCumulativeMode", true));
+  var limitMin = Math.max(1, Number(ext.getSetting("sessionLimitMin", 15)));
   var showAfterSec = Math.max(0, Number(ext.getSetting("showAfterSeconds", 0)));
   var verticalOffsetDp = Number(ext.getSetting("verticalOffsetDp", 0));
   var position = String(ext.getSetting("pillPosition", "island")).trim() || "island";
   var showDaily = Boolean(ext.getSetting("showDailyTotal", true));
 
-  var elapsed = Number(sess.elapsedSeconds || 0);
+  var sessionElapsed = Number(sess.elapsedSeconds || 0);
   var todaySec = Number(sess.todaySeconds || 0);
-  var swipes = Number(sess.swipeCount || 0);
+  var elapsed = dailyMode ? todaySec : sessionElapsed;
+  var swipes = dailyMode ? Number(sess.todaySwipes || sess.swipeCount || 0) : Number(sess.swipeCount || 0);
 
-  if (elapsed < showAfterSec) {
+  if (sessionElapsed < showAfterSec) {
     ext.hud.clear();
     return;
   }
@@ -280,14 +289,14 @@ function onScreenUpdate(screen) {
     badgeColor = "#000000";
     accentColor = "#EF4444";
     var overMin = Math.max(1, Math.floor((elapsed - limitSec) / 60));
-    sublabel = showDaily && todaySec >= 60
+    sublabel = showDaily && !dailyMode && todaySec >= 60
       ? appName + " over limit · Take a breather? · Today " + fmtMinutes(todaySec)
       : appName + " +" + overMin + "m over " + limitMin + "m limit · Take a breather?";
   } else if (ratio >= 0.70) {
     badgeColor = "#000000";
     accentColor = "#F59E0B";
     var leftSec = Math.max(1, limitSec - elapsed);
-    sublabel = showDaily && todaySec >= 60
+    sublabel = showDaily && !dailyMode && todaySec >= 60
       ? appName + " · " + fmtDuration(leftSec) + " left · Today " + fmtMinutes(todaySec)
       : appName + " · " + fmtDuration(leftSec) + " left before " + limitMin + "m limit";
   }

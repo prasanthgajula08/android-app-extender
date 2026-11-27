@@ -25,6 +25,7 @@ import com.appextender.app.model.UiNodeSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
@@ -34,7 +35,7 @@ class ExtenderAccessibilityService : AccessibilityService() {
     private val jsExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "appextender-js-worker").apply { isDaemon = true }
     }
-    private val sessionTracker = AppSessionTracker()
+    private lateinit var sessionTracker: AppSessionTracker
 
     private var windowManager: WindowManager? = null
     private var overlayView: OverlayCanvasView? = null
@@ -65,6 +66,11 @@ class ExtenderAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        if (!::sessionTracker.isInitialized) {
+            sessionTracker = AppSessionTracker(
+                storageFile = File(filesDir, "session_stats.json")
+            )
+        }
         instance = this
         _isRunning.value = true
         runCatching {
@@ -111,6 +117,9 @@ class ExtenderAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         stopLiveTick()
+        if (::sessionTracker.isInitialized) {
+            sessionTracker.flushAndSave()
+        }
         pendingEvalRunnable?.let { mainHandler.removeCallbacks(it) }
         runCatching { unregisterReceiver(screenOffReceiver) }
         detachOverlay()

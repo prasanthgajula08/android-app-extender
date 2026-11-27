@@ -149,7 +149,11 @@ class JsExtensionRuntimeTest {
         val ext = InstalledExtension(
             manifest = BuiltInExtensions.doomscrollSpeedometer(),
             enabled = true,
-            settings = mapOf("sessionLimitMin" to "10", "showAfterSeconds" to "0")
+            settings = mapOf(
+                "dailyCumulativeMode" to "false",
+                "sessionLimitMin" to "10",
+                "showAfterSeconds" to "0"
+            )
         )
 
         // Calm phase (2m, 8 swipes) -> compact Dynamic Island split wings
@@ -230,6 +234,31 @@ class JsExtensionRuntimeTest {
         assertEquals(0, snap2.swipeCount)
         assertEquals(0L, snap2.elapsedSeconds)
         assertEquals(2, snap2.todaySwipes)
+    }
+
+    @Test
+    fun appSessionTracker_persistsAcrossAppUpdateRestart() {
+        val tempFile = java.io.File.createTempFile("session_stats_test", ".json")
+        tempFile.deleteOnExit()
+        tempFile.delete()
+
+        var now = System.currentTimeMillis()
+        val tracker1 = AppSessionTracker(storageFile = tempFile, clockMs = { now })
+        tracker1.onForegroundApp("com.instagram.android")
+        now += 10_000L
+        tracker1.onScrollEvent("com.instagram.android")
+        now += 600L
+        tracker1.onScrollEvent("com.instagram.android")
+        tracker1.flushAndSave()
+
+        // Simulate app update / process restart 20 seconds later
+        now += 20_000L
+        val tracker2 = AppSessionTracker(storageFile = tempFile, clockMs = { now })
+        val restored = tracker2.snapshot("com.instagram.android", "window")
+        assertEquals(10L, restored.todaySeconds)
+        assertEquals(10L, restored.elapsedSeconds)
+        assertEquals(2, restored.todaySwipes)
+        assertEquals(2, restored.swipeCount)
     }
 
     @Test

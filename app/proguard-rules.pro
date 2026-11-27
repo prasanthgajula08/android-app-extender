@@ -8,10 +8,11 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Keep Mozilla Rhino JavaScript engine and host bridge intact under R8
+# Keep Mozilla Rhino JavaScript engine, host bridge, and serialized session state intact under R8
 -keep class org.mozilla.javascript.** { *; }
 -keep class com.appextender.app.runtime.** { *; }
 -keep class com.appextender.app.model.** { *; }
+-keep class com.appextender.app.service.AppSessionTracker$** { *; }
 -dontwarn org.mozilla.javascript.**
 -dontwarn org.mozilla.classfile.**
 -dontwarn java.lang.invoke.**
