@@ -722,7 +722,7 @@ private fun SandboxTab(
                         HorizontalDivider()
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "Evaluated in ${res.durationMs} ms • ${res.tags.size} tag(s) emitted",
+                            text = "Evaluated in ${res.durationMs} ms • ${res.tags.size} tag(s) • ${res.hudPills.size} HUD pill(s)",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -734,7 +734,7 @@ private fun SandboxTab(
                                 color = MaterialTheme.colorScheme.error,
                                 fontSize = 12.sp
                             )
-                        } else if (res.tags.isEmpty()) {
+                        } else if (res.tags.isEmpty() && res.hudPills.isEmpty()) {
                             Spacer(Modifier.height(6.dp))
                             Surface(
                                 color = ExtenderEmerald.copy(alpha = 0.14f),
@@ -742,7 +742,7 @@ private fun SandboxTab(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "No tag drawn — passed below slop threshold",
+                                    text = "No overlay emitted",
                                     color = ExtenderEmerald,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.sp,
@@ -750,49 +750,104 @@ private fun SandboxTab(
                                 )
                             }
                         } else {
-                            Spacer(Modifier.height(8.dp))
-                            res.tags.forEach { tag ->
-                                val badgeColor = parseComposeColor(tag.badgeColorHex, Color(0xFFDC2626))
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                                        .border(1.5.dp, badgeColor, RoundedCornerShape(14.dp))
-                                        .padding(12.dp)
-                                ) {
-                                    Column {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.End
-                                        ) {
-                                            Surface(
-                                                color = badgeColor,
-                                                shape = RoundedCornerShape(10.dp)
+                            if (res.hudPills.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                res.hudPills.forEach { pill ->
+                                    val bg = parseComposeColor(pill.badgeColorHex, Color(0xFF0F172A))
+                                    val accent = parseComposeColor(pill.accentColorHex, ExtenderEmerald)
+                                    Surface(
+                                        color = bg,
+                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(accent)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = pill.label,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp
+                                                )
+                                            }
+                                            if (pill.sublabel.isNotBlank()) {
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(
+                                                    text = pill.sublabel,
+                                                    color = Color.White.copy(alpha = 0.82f),
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.padding(start = 16.dp)
+                                                )
+                                            }
+                                            if (pill.progress >= 0f) {
+                                                Spacer(Modifier.height(6.dp))
+                                                LinearProgressIndicator(
+                                                    progress = { pill.progress.coerceIn(0f, 1f) },
+                                                    color = accent,
+                                                    trackColor = Color.White.copy(alpha = 0.18f),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(3.dp)
+                                                        .clip(CircleShape)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (res.tags.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                res.tags.forEach { tag ->
+                                    val badgeColor = parseComposeColor(tag.badgeColorHex, Color(0xFFDC2626))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                                            .border(1.5.dp, badgeColor, RoundedCornerShape(14.dp))
+                                            .padding(12.dp)
+                                    ) {
+                                        Column {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.End
                                             ) {
-                                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
-                                                    Text(
-                                                        text = tag.label,
-                                                        color = Color.White,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 12.sp
-                                                    )
-                                                    if (tag.sublabel.isNotBlank()) {
+                                                Surface(
+                                                    color = badgeColor,
+                                                    shape = RoundedCornerShape(10.dp)
+                                                ) {
+                                                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
                                                         Text(
-                                                            text = tag.sublabel,
-                                                            color = Color.White.copy(alpha = 0.9f),
-                                                            fontSize = 10.sp
+                                                            text = tag.label,
+                                                            color = Color.White,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 12.sp
                                                         )
+                                                        if (tag.sublabel.isNotBlank()) {
+                                                            Text(
+                                                                text = tag.sublabel,
+                                                                color = Color.White.copy(alpha = 0.9f),
+                                                                fontSize = 10.sp
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
+                                            Spacer(Modifier.height(8.dp))
+                                            Text(
+                                                text = postText.take(180),
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 1f - tag.dimOpacity)
+                                            )
                                         }
-                                        Spacer(Modifier.height(8.dp))
-                                        Text(
-                                            text = postText.take(180),
-                                            fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 1f - tag.dimOpacity)
-                                        )
                                     }
                                 }
                             }
@@ -817,7 +872,7 @@ private fun SandboxTab(
                         fontSize = 13.sp
                     )
                     Text(
-                        text = "Last eval: ${telemetry.lastEvalMs} ms • Active tags: ${telemetry.activeTags.size}",
+                        text = "Last eval: ${telemetry.lastEvalMs} ms • Tags: ${telemetry.activeTags.size} • HUD pills: ${telemetry.activeHudPills.size}",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

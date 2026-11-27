@@ -1,6 +1,7 @@
 package com.appextender.app.runtime
 
 import com.appextender.app.model.ExtensionLogEntry
+import com.appextender.app.model.HudPill
 import com.appextender.app.model.InstalledExtension
 import com.appextender.app.model.OverlayTag
 import com.appextender.app.model.ScreenBounds
@@ -88,12 +89,14 @@ class JsExtensionRuntime(
         val startMs = System.currentTimeMillis()
         val manifest = extension.manifest
         val emittedTags = mutableListOf<OverlayTag>()
+        val emittedHudPills = mutableListOf<HudPill>()
         val emittedLogs = mutableListOf<ExtensionLogEntry>()
 
         if (!manifest.hasPermission("ui.read")) {
             return com.appextender.app.model.ExtensionRunResult(
                 extensionId = manifest.id,
                 tags = emptyList(),
+                hudPills = emptyList(),
                 logs = emptyList(),
                 durationMs = 0L,
                 error = "Missing required permission: ui.read"
@@ -120,6 +123,7 @@ class JsExtensionRuntime(
                 extension = extension,
                 storageMap = storageMap,
                 emittedTags = emittedTags,
+                emittedHudPills = emittedHudPills,
                 emittedLogs = emittedLogs
             )
             ScriptableObject.putProperty(instance.scope, "ext", extApi)
@@ -135,6 +139,7 @@ class JsExtensionRuntime(
             return com.appextender.app.model.ExtensionRunResult(
                 extensionId = manifest.id,
                 tags = emittedTags.toList(),
+                hudPills = emittedHudPills.toList(),
                 logs = emittedLogs.toList(),
                 durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
                 error = null
@@ -156,6 +161,7 @@ class JsExtensionRuntime(
             return com.appextender.app.model.ExtensionRunResult(
                 extensionId = manifest.id,
                 tags = emittedTags.toList(),
+                hudPills = emittedHudPills.toList(),
                 logs = emittedLogs.toList(),
                 durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
                 error = message
@@ -200,6 +206,7 @@ class JsExtensionRuntime(
         extension: InstalledExtension,
         storageMap: LinkedHashMap<String, String>,
         emittedTags: MutableList<OverlayTag>,
+        emittedHudPills: MutableList<HudPill>,
         emittedLogs: MutableList<ExtensionLogEntry>
     ): NativeObject {
         val manifest = extension.manifest
@@ -352,6 +359,47 @@ class JsExtensionRuntime(
         })
         ScriptableObject.putProperty(extObj, "overlay", overlayObj)
 
+        // ext.hud.{clear, showPill} — Dynamic-Island-style pinned HUD pills (zero scroll jitter)
+        val hudObj = NativeObject()
+        ScriptableObject.putProperty(hudObj, "clear", object : BaseFunction() {
+            override fun call(cx: Context, s: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
+                emittedHudPills.clear()
+                return Undefined.instance
+            }
+        })
+        ScriptableObject.putProperty(hudObj, "showPill", object : BaseFunction() {
+            override fun call(cx: Context, s: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
+                if (!hasOverlayPerm || args.isEmpty()) return Undefined.instance
+                val optsArg = args[0] as? Scriptable ?: return Undefined.instance
+
+                val label = readString(optsArg, "label", "").trim()
+                if (label.isBlank()) return Undefined.instance
+                val sublabel = readString(optsArg, "sublabel", "").trim()
+                val badgeColor = readString(optsArg, "badgeColor", "#0F172A")
+                val textColor = readString(optsArg, "textColor", "#F8FAFC")
+                val accentColor = readString(optsArg, "accentColor", manifest.accentColorHex)
+                val position = readString(optsArg, "position", "top_center")
+                val progress = readFloat(optsArg, "progress", -1f)
+
+                if (emittedHudPills.size < MAX_HUD_PILLS_PER_FRAME) {
+                    emittedHudPills.add(
+                        HudPill(
+                            extensionId = manifest.id,
+                            label = label,
+                            sublabel = sublabel,
+                            badgeColorHex = badgeColor,
+                            textColorHex = textColor,
+                            accentColorHex = accentColor,
+                            position = position,
+                            progress = progress
+                        )
+                    )
+                }
+                return Undefined.instance
+            }
+        })
+        ScriptableObject.putProperty(extObj, "hud", hudObj)
+
         return extObj
     }
 
@@ -391,6 +439,17 @@ class JsExtensionRuntime(
 
         val nodesArray = cx.newArray(scope, jsNodes)
         ScriptableObject.putProperty(screenObj, "nodes", nodesArray)
+
+        val sessionObj = NativeObject()
+        val sess = snapshot.session
+        ScriptableObject.putProperty(sessionObj, "packageName", sess?.packageName ?: snapshot.packageName)
+        ScriptableObject.putProperty(sessionObj, "elapsedSeconds", (sess?.elapsedSeconds ?: 0L).toDouble())
+        ScriptableObject.putProperty(sessionObj, "todaySeconds", (sess?.todaySeconds ?: 0L).toDouble())
+        ScriptableObject.putProperty(sessionObj, "swipeCount", sess?.swipeCount ?: 0)
+        ScriptableObject.putProperty(sessionObj, "todaySwipes", sess?.todaySwipes ?: 0)
+        ScriptableObject.putProperty(sessionObj, "eventType", sess?.eventType ?: "content")
+        ScriptableObject.putProperty(screenObj, "session", sessionObj)
+
         return screenObj
     }
 
@@ -426,6 +485,7 @@ class JsExtensionRuntime(
     companion object {
         private const val MAX_STORAGE_KEYS = 1000
         private const val MAX_TAGS_PER_FRAME = 24
+        private const val MAX_HUD_PILLS_PER_FRAME = 4
 
         fun fnv1aHex(input: String): String {
             var hash = 0x811c9dc5.toInt()

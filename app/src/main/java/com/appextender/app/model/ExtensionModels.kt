@@ -96,12 +96,23 @@ data class UiNodeSnapshot(
 )
 
 @Serializable
+data class SessionStats(
+    val packageName: String,
+    val elapsedSeconds: Long = 0L,
+    val todaySeconds: Long = 0L,
+    val swipeCount: Int = 0,
+    val todaySwipes: Int = 0,
+    val eventType: String = "content"
+)
+
+@Serializable
 data class ScreenSnapshot(
     val packageName: String,
     val screenWidth: Int,
     val screenHeight: Int,
     val timestampMs: Long = System.currentTimeMillis(),
-    val nodes: List<UiNodeSnapshot> = emptyList()
+    val nodes: List<UiNodeSnapshot> = emptyList(),
+    val session: SessionStats? = null
 )
 
 @Serializable
@@ -117,6 +128,18 @@ data class OverlayTag(
     val badgePosition: String = "top_right"
 )
 
+@Serializable
+data class HudPill(
+    val extensionId: String,
+    val label: String,
+    val sublabel: String = "",
+    val badgeColorHex: String = "#0F172A",
+    val textColorHex: String = "#F8FAFC",
+    val accentColorHex: String = "#10B981",
+    val position: String = "top_center",
+    val progress: Float = -1f
+)
+
 data class ExtensionLogEntry(
     val timestampMs: Long,
     val extensionId: String,
@@ -127,6 +150,7 @@ data class ExtensionLogEntry(
 data class ExtensionRunResult(
     val extensionId: String,
     val tags: List<OverlayTag>,
+    val hudPills: List<HudPill> = emptyList(),
     val logs: List<ExtensionLogEntry>,
     val durationMs: Long,
     val error: String? = null

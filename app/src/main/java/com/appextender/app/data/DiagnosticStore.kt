@@ -1,6 +1,7 @@
 package com.appextender.app.data
 
 import com.appextender.app.model.ExtensionLogEntry
+import com.appextender.app.model.HudPill
 import com.appextender.app.model.OverlayTag
 import com.appextender.app.model.ScreenSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,6 +12,7 @@ data class RuntimeTelemetry(
     val activePackage: String = "",
     val activeExtensionIds: List<String> = emptyList(),
     val activeTags: List<OverlayTag> = emptyList(),
+    val activeHudPills: List<HudPill> = emptyList(),
     val lastEvalMs: Long = 0L,
     val lastUpdatedMs: Long = 0L
 )
@@ -29,12 +31,14 @@ class DiagnosticStore {
         activePackage: String,
         activeExtensionIds: List<String>,
         activeTags: List<OverlayTag>,
+        activeHudPills: List<HudPill> = emptyList(),
         lastEvalMs: Long
     ) {
         _telemetry.value = RuntimeTelemetry(
             activePackage = activePackage,
             activeExtensionIds = activeExtensionIds,
             activeTags = activeTags,
+            activeHudPills = activeHudPills,
             lastEvalMs = lastEvalMs,
             lastUpdatedMs = System.currentTimeMillis()
         )

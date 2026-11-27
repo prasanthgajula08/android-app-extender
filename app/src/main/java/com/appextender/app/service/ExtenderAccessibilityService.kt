@@ -1,6 +1,10 @@
 package com.appextender.app.service
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
@@ -13,6 +17,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.appextender.app.AppExtenderApplication
 import com.appextender.app.model.ExtensionLogEntry
+import com.appextender.app.model.HudPill
 import com.appextender.app.model.OverlayTag
 import com.appextender.app.model.ScreenBounds
 import com.appextender.app.model.ScreenSnapshot
@@ -29,19 +34,44 @@ class ExtenderAccessibilityService : AccessibilityService() {
     private val jsExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "appextender-js-worker").apply { isDaemon = true }
     }
+    private val sessionTracker = AppSessionTracker()
 
     private var windowManager: WindowManager? = null
     private var overlayView: OverlayCanvasView? = null
     private var lastForegroundPackage: String = ""
     private var pendingEvalRunnable: Runnable? = null
+    private var isLiveTickRunning: Boolean = false
     private val evalGeneration = AtomicLong(0L)
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                stopLiveTick()
+                sessionTracker.onPauseAll()
+                clearOverlay()
+            }
+        }
+    }
+
+    private val liveTickRunnable = object : Runnable {
+        override fun run() {
+            if (!isLiveTickRunning) return
+            evaluateCurrentScreen(eventType = "tick")
+            if (isLiveTickRunning) {
+                mainHandler.postDelayed(this, LIVE_TICK_INTERVAL_MS)
+            }
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         _isRunning.value = true
+        runCatching {
+            registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        }
         attachOverlayIfNeeded()
-        scheduleEvaluation(delayMs = 50L)
+        scheduleEvaluation(delayMs = 50L, eventType = "window")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -52,26 +82,37 @@ class ExtenderAccessibilityService : AccessibilityService() {
         if (pkg.isNotBlank() && !IGNORED_PACKAGES.contains(pkg)) {
             if (pkg != lastForegroundPackage) {
                 lastForegroundPackage = pkg
-                // Clear stale tags immediately on app switch
-                overlayView?.clearTags()
+                sessionTracker.onForegroundApp(pkg)
+                overlayView?.clearAll()
             }
         }
 
-        val delay = when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_SCROLLED -> SCROLL_DEBOUNCE_MS
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> WINDOW_DEBOUNCE_MS
-            else -> CONTENT_DEBOUNCE_MS
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+            val scrollPkg = pkg.takeIf { it.isNotBlank() && !IGNORED_PACKAGES.contains(it) }
+                ?: lastForegroundPackage
+            if (scrollPkg.isNotBlank()) {
+                sessionTracker.onScrollEvent(scrollPkg)
+            }
         }
-        scheduleEvaluation(delay)
+
+        val (delay, typeLabel) = when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> SCROLL_DEBOUNCE_MS to "scroll"
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> WINDOW_DEBOUNCE_MS to "window"
+            else -> CONTENT_DEBOUNCE_MS to "content"
+        }
+        scheduleEvaluation(delay, typeLabel)
     }
 
     override fun onInterrupt() {
+        stopLiveTick()
         clearOverlay()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        stopLiveTick()
         pendingEvalRunnable?.let { mainHandler.removeCallbacks(it) }
+        runCatching { unregisterReceiver(screenOffReceiver) }
         detachOverlay()
         jsExecutor.shutdownNow()
         if (instance === this) {
@@ -81,12 +122,24 @@ class ExtenderAccessibilityService : AccessibilityService() {
     }
 
     fun requestImmediateRefresh() {
-        mainHandler.post { scheduleEvaluation(delayMs = 0L) }
+        mainHandler.post { scheduleEvaluation(delayMs = 0L, eventType = "window") }
     }
 
-    private fun scheduleEvaluation(delayMs: Long) {
+    private fun startLiveTickIfNeeded() {
+        if (isLiveTickRunning) return
+        isLiveTickRunning = true
+        mainHandler.postDelayed(liveTickRunnable, LIVE_TICK_INTERVAL_MS)
+    }
+
+    private fun stopLiveTick() {
+        if (!isLiveTickRunning) return
+        isLiveTickRunning = false
+        mainHandler.removeCallbacks(liveTickRunnable)
+    }
+
+    private fun scheduleEvaluation(delayMs: Long, eventType: String) {
         pendingEvalRunnable?.let { mainHandler.removeCallbacks(it) }
-        val runnable = Runnable { evaluateCurrentScreen() }
+        val runnable = Runnable { evaluateCurrentScreen(eventType) }
         pendingEvalRunnable = runnable
         if (delayMs <= 0L) {
             mainHandler.post(runnable)
@@ -95,16 +148,19 @@ class ExtenderAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun evaluateCurrentScreen() {
+    private fun evaluateCurrentScreen(eventType: String) {
         val app = application as? AppExtenderApplication ?: return
         val settings = app.preferences.settings.value
 
         if (!settings.masterEnabled) {
+            stopLiveTick()
+            sessionTracker.onPauseAll()
             clearOverlay()
             app.diagnostics.updateTelemetry(
                 activePackage = lastForegroundPackage,
                 activeExtensionIds = emptyList(),
                 activeTags = emptyList(),
+                activeHudPills = emptyList(),
                 lastEvalMs = 0L
             )
             return
@@ -115,47 +171,60 @@ class ExtenderAccessibilityService : AccessibilityService() {
 
         // Never draw overlays over our own host app
         if (activePackage == packageName || activePackage.isBlank()) {
+            stopLiveTick()
+            sessionTracker.onPauseAll()
             clearOverlay()
             return
         }
 
         val matchingExtensions = app.repository.getEnabledExtensionsForPackage(activePackage)
         if (matchingExtensions.isEmpty()) {
+            stopLiveTick()
+            sessionTracker.onPauseAll()
             clearOverlay()
             app.diagnostics.updateTelemetry(
                 activePackage = activePackage,
                 activeExtensionIds = emptyList(),
                 activeTags = emptyList(),
+                activeHudPills = emptyList(),
                 lastEvalMs = 0L
             )
             return
         }
 
+        // At least one enabled extension targets this foreground app: keep 1s live timer ticking
+        startLiveTickIfNeeded()
+
         val (screenW, screenH) = getScreenDimensions()
         val nodes = ArrayList<UiNodeSnapshot>(128)
         captureNodeTree(root, parentId = -1, depth = 0, out = nodes)
+
+        val sessionStats = sessionTracker.snapshot(activePackage, eventType)
 
         val snapshot = ScreenSnapshot(
             packageName = activePackage,
             screenWidth = screenW,
             screenHeight = screenH,
             timestampMs = System.currentTimeMillis(),
-            nodes = nodes
+            nodes = nodes,
+            session = sessionStats
         )
 
-        if (settings.captureDebugSnapshots) {
+        if (settings.captureDebugSnapshots && eventType != "tick") {
             app.diagnostics.recordSnapshot(snapshot)
         }
 
         val gen = evalGeneration.incrementAndGet()
         jsExecutor.execute {
             val allTags = mutableListOf<OverlayTag>()
+            val allHudPills = mutableListOf<HudPill>()
             val allLogs = mutableListOf<ExtensionLogEntry>()
             var totalMs = 0L
 
             for (ext in matchingExtensions) {
                 val result = app.jsRuntime.runExtension(ext, snapshot)
                 allTags.addAll(result.tags)
+                allHudPills.addAll(result.hudPills)
                 allLogs.addAll(result.logs)
                 totalMs += result.durationMs
             }
@@ -168,14 +237,14 @@ class ExtenderAccessibilityService : AccessibilityService() {
                 activePackage = activePackage,
                 activeExtensionIds = matchingExtensions.map { it.manifest.id },
                 activeTags = allTags,
+                activeHudPills = allHudPills,
                 lastEvalMs = totalMs
             )
 
             mainHandler.post {
-                // Only apply if a newer frame hasn't already superseded this one
                 if (evalGeneration.get() == gen) {
                     attachOverlayIfNeeded()
-                    overlayView?.updateTags(allTags)
+                    overlayView?.updateOverlay(allTags, allHudPills)
                 }
             }
         }
@@ -254,7 +323,7 @@ class ExtenderAccessibilityService : AccessibilityService() {
     }
 
     private fun clearOverlay() {
-        overlayView?.clearTags()
+        overlayView?.clearAll()
     }
 
     private fun detachOverlay() {
@@ -281,6 +350,7 @@ class ExtenderAccessibilityService : AccessibilityService() {
         private const val SCROLL_DEBOUNCE_MS = 55L
         private const val WINDOW_DEBOUNCE_MS = 90L
         private const val CONTENT_DEBOUNCE_MS = 110L
+        private const val LIVE_TICK_INTERVAL_MS = 1000L
 
         private val IGNORED_PACKAGES = setOf(
             "com.android.systemui",

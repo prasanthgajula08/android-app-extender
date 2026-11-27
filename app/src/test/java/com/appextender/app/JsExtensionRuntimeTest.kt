@@ -5,8 +5,10 @@ import com.appextender.app.model.ExtensionManifest
 import com.appextender.app.model.InstalledExtension
 import com.appextender.app.model.ScreenBounds
 import com.appextender.app.model.ScreenSnapshot
+import com.appextender.app.model.SessionStats
 import com.appextender.app.model.UiNodeSnapshot
 import com.appextender.app.runtime.JsExtensionRuntime
+import com.appextender.app.service.AppSessionTracker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -139,6 +141,91 @@ class JsExtensionRuntimeTest {
         assertNull(result.error)
         assertEquals(1, result.tags.size)
         assertTrue(result.tags.first().sublabel.contains("spoiler"))
+    }
+
+    @Test
+    fun doomscrollSpeedometer_emitsCalmWarningAndOverLimitHudPills() {
+        val runtime = JsExtensionRuntime()
+        val ext = InstalledExtension(
+            manifest = BuiltInExtensions.doomscrollSpeedometer(),
+            enabled = true,
+            settings = mapOf("sessionLimitMin" to "10", "showAfterSeconds" to "0")
+        )
+
+        // Calm phase (2m, 8 swipes)
+        val calm = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.twitter.android",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                session = SessionStats("com.twitter.android", elapsedSeconds = 120, todaySeconds = 120, swipeCount = 8, eventType = "tick")
+            )
+        )
+        assertNull(calm.error)
+        assertEquals(1, calm.hudPills.size)
+        assertTrue(calm.hudPills.first().label.contains("X · 2m 00s · 8 swipes"))
+        assertEquals("#10B981", calm.hudPills.first().accentColorHex)
+
+        // Warning phase (8m / 10m = 80%)
+        val warn = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.instagram.android",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                session = SessionStats("com.instagram.android", elapsedSeconds = 480, todaySeconds = 600, swipeCount = 31, eventType = "scroll")
+            )
+        )
+        assertNull(warn.error)
+        assertEquals("#F59E0B", warn.hudPills.first().accentColorHex)
+        assertTrue(warn.hudPills.first().label.contains("IG · 8m 00s"))
+
+        // Over limit phase (12m / 10m)
+        val over = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.google.android.youtube",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                session = SessionStats("com.google.android.youtube", elapsedSeconds = 720, todaySeconds = 1500, swipeCount = 50, eventType = "tick")
+            )
+        )
+        assertNull(over.error)
+        assertEquals("#7F1D1D", over.hudPills.first().badgeColorHex)
+        assertTrue(over.hudPills.first().label.contains("Over limit"))
+    }
+
+    @Test
+    fun appSessionTracker_debouncesSwipesAndResetsAfterAwayGap() {
+        var now = 1_000_000L
+        val tracker = AppSessionTracker(
+            sessionResetGapMs = 120_000L,
+            swipeDebounceMs = 400L,
+            clockMs = { now }
+        )
+        tracker.onForegroundApp("com.twitter.android")
+        now += 5_000L
+        tracker.onScrollEvent("com.twitter.android")
+        // Rapid burst within 400ms counts as same swipe
+        now += 100L
+        tracker.onScrollEvent("com.twitter.android")
+        // Next swipe after 500ms counts as swipe #2
+        now += 500L
+        tracker.onScrollEvent("com.twitter.android")
+
+        val snap1 = tracker.snapshot("com.twitter.android", "scroll")
+        assertEquals(2, snap1.swipeCount)
+        assertEquals(5L, snap1.elapsedSeconds)
+
+        // Leave app for 3 minutes -> session resets, today totals persist
+        tracker.onPauseAll()
+        now += 180_000L
+        tracker.onForegroundApp("com.twitter.android")
+        val snap2 = tracker.snapshot("com.twitter.android", "window")
+        assertEquals(0, snap2.swipeCount)
+        assertEquals(0L, snap2.elapsedSeconds)
+        assertEquals(2, snap2.todaySwipes)
     }
 
     @Test

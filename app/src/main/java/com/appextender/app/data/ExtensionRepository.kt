@@ -33,6 +33,7 @@ class ExtensionRepository(
         .build()
 
     private val storageFile = File(context.filesDir, "installed_extensions.json")
+    private val prefs = context.getSharedPreferences("app_extender_repo_meta", Context.MODE_PRIVATE)
 
     private val _catalog = MutableStateFlow<List<ExtensionManifest>>(BuiltInExtensions.catalog)
     val catalog: StateFlow<List<ExtensionManifest>> = _catalog.asStateFlow()
@@ -46,13 +47,12 @@ class ExtensionRepository(
                 json.decodeFromString<List<InstalledExtension>>(storageFile.readText())
             }.getOrNull()
             if (loaded != null) {
-                // Seamlessly upgrade bundled built-in extensions when an app update ships a newer manifest version
-                var upgraded = false
+                var changed = false
                 val migrated = loaded.map { ext ->
                     if (!ext.isCustom) {
                         val bundled = BuiltInExtensions.catalog.firstOrNull { it.id == ext.manifest.id }
                         if (bundled != null && bundled.version != ext.manifest.version) {
-                            upgraded = true
+                            changed = true
                             ext.copy(manifest = bundled)
                         } else {
                             ext
@@ -60,15 +60,41 @@ class ExtensionRepository(
                     } else {
                         ext
                     }
+                }.toMutableList()
+
+                // Auto-install Doomscroll Speedometer once for existing users upgrading to v1.1.0
+                val seededDoomscroll = prefs.getBoolean("seeded_doomscroll_v1", false)
+                if (!seededDoomscroll && migrated.none { it.manifest.id == BuiltInExtensions.DOOMSCROLL_ID }) {
+                    migrated.add(
+                        0,
+                        InstalledExtension(
+                            manifest = BuiltInExtensions.doomscrollSpeedometer(),
+                            enabled = true,
+                            settings = emptyMap(),
+                            installedAtMs = System.currentTimeMillis(),
+                            isCustom = false
+                        )
+                    )
+                    prefs.edit().putBoolean("seeded_doomscroll_v1", true).apply()
+                    changed = true
                 }
-                if (upgraded) {
+
+                if (changed) {
                     persist(migrated)
                 }
                 return migrated
             }
         }
-        // First launch: pre-install the X AI Slop Tagger so it's ready right out of the box
+        // First launch: pre-install Doomscroll Speedometer + X AI Slop Tagger
+        prefs.edit().putBoolean("seeded_doomscroll_v1", true).apply()
         val initial = listOf(
+            InstalledExtension(
+                manifest = BuiltInExtensions.doomscrollSpeedometer(),
+                enabled = true,
+                settings = emptyMap(),
+                installedAtMs = System.currentTimeMillis(),
+                isCustom = false
+            ),
             InstalledExtension(
                 manifest = BuiltInExtensions.xAiSlopTagger(),
                 enabled = true,

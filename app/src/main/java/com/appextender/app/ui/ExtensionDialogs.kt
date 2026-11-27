@@ -356,13 +356,20 @@ fun CreateExtensionDialog(
 }
 
 fun formatTargets(packages: List<String>): String {
-    return packages.joinToString(", ") { pkg ->
+    val labels = packages.map { pkg ->
         when (pkg) {
-            "com.twitter.android" -> "X (Twitter)"
+            "com.twitter.android" -> "X"
+            "com.instagram.android" -> "Instagram"
+            "com.google.android.youtube" -> "YouTube"
+            "com.zhiliaoapp.musically", "com.ss.android.ugc.trill" -> "TikTok"
             "com.linkedin.android" -> "LinkedIn"
             "com.reddit.frontpage" -> "Reddit"
+            "com.facebook.katana" -> "Facebook"
+            "com.instagram.barcelona" -> "Threads"
             "*" -> "All Apps"
             else -> pkg
         }
-    }
+    }.distinct()
+    return if (labels.size <= 3) labels.joinToString(", ")
+    else labels.take(3).joinToString(", ") + " +${labels.size - 3} more"
 }

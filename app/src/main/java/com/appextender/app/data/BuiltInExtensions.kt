@@ -7,13 +7,73 @@ import com.appextender.app.model.SettingType
 object BuiltInExtensions {
 
     const val X_AI_SLOP_ID = "x-ai-slop-tagger"
+    const val DOOMSCROLL_ID = "doomscroll-speedometer"
     const val LINKEDIN_SLOP_ID = "linkedin-ai-slop-tagger"
     const val UNIVERSAL_KEYWORD_ID = "universal-keyword-tagger"
 
     val catalog: List<ExtensionManifest> = listOf(
+        doomscrollSpeedometer(),
         xAiSlopTagger(),
         linkedInAiSlopTagger(),
         universalKeywordTagger()
+    )
+
+    fun doomscrollSpeedometer(): ExtensionManifest = ExtensionManifest(
+        id = DOOMSCROLL_ID,
+        name = "Doomscroll Speedometer",
+        version = "1.0.0",
+        author = "AppExtender",
+        description = "Pins a sleek Dynamic-Island-style HUD pill showing live session time and swipe count across X, Instagram, YouTube, TikTok, Reddit, Threads, and Facebook. Shifts emerald → amber → red as you hit your session limit — zero scroll jitter.",
+        category = "Wellbeing",
+        accentColorHex = "#10B981",
+        targetPackages = listOf(
+            "com.twitter.android",
+            "com.instagram.android",
+            "com.google.android.youtube",
+            "com.zhiliaoapp.musically",
+            "com.ss.android.ugc.trill",
+            "com.reddit.frontpage",
+            "com.facebook.katana",
+            "com.instagram.barcelona"
+        ),
+        permissions = listOf("ui.read", "overlay.draw", "storage"),
+        settingsSchema = listOf(
+            SettingDefinition(
+                key = "sessionLimitMin",
+                title = "Session Limit (minutes)",
+                description = "Pill turns amber at 70% and red when you cross this limit.",
+                type = SettingType.SLIDER,
+                defaultValue = "10",
+                min = 1f,
+                max = 60f,
+                step = 1f
+            ),
+            SettingDefinition(
+                key = "showAfterSeconds",
+                title = "Show Pill After (seconds)",
+                description = "Keep quick checks clean by delaying the pill (0 = show immediately).",
+                type = SettingType.SLIDER,
+                defaultValue = "0",
+                min = 0f,
+                max = 120f,
+                step = 5f
+            ),
+            SettingDefinition(
+                key = "pillPosition",
+                title = "Pill Position",
+                description = "One of: top_center, top_right, top_left, bottom_center",
+                type = SettingType.TEXT,
+                defaultValue = "top_center"
+            ),
+            SettingDefinition(
+                key = "showDailyTotal",
+                title = "Show Daily Total",
+                description = "Displays cumulative time spent in the app today.",
+                type = SettingType.TOGGLE,
+                defaultValue = "true"
+            )
+        ),
+        script = DOOMSCROLL_SCRIPT.trimIndent()
     )
 
     fun xAiSlopTagger(): ExtensionManifest = ExtensionManifest(
@@ -138,6 +198,104 @@ object BuiltInExtensions {
         ),
         script = UNIVERSAL_KEYWORD_SCRIPT.trimIndent()
     )
+
+    private const val DOOMSCROLL_SCRIPT = """
+// Doomscroll Speedometer — Pinned HUD Pill with Live Session Timer & Swipe Counter
+var APP_LABELS = {
+  "com.twitter.android": "X",
+  "com.instagram.android": "IG",
+  "com.google.android.youtube": "YouTube",
+  "com.zhiliaoapp.musically": "TikTok",
+  "com.ss.android.ugc.trill": "TikTok",
+  "com.reddit.frontpage": "Reddit",
+  "com.facebook.katana": "Facebook",
+  "com.instagram.barcelona": "Threads"
+};
+
+function fmtDuration(totalSec) {
+  var s = Math.max(0, Math.floor(totalSec || 0));
+  var hrs = Math.floor(s / 3600);
+  var mins = Math.floor((s % 3600) / 60);
+  var secs = s % 60;
+  if (hrs > 0) {
+    return hrs + "h " + mins + "m";
+  }
+  if (mins > 0) {
+    return mins + "m " + (secs < 10 ? "0" : "") + secs + "s";
+  }
+  return secs + "s";
+}
+
+function fmtMinutes(totalSec) {
+  var mins = Math.max(1, Math.round((totalSec || 0) / 60));
+  if (mins >= 60) {
+    var h = Math.floor(mins / 60);
+    var m = mins % 60;
+    return h + "h " + m + "m";
+  }
+  return mins + "m";
+}
+
+function onScreenUpdate(screen) {
+  var sess = screen.session;
+  if (!sess) return;
+
+  var limitMin = Math.max(1, Number(ext.getSetting("sessionLimitMin", 10)));
+  var showAfterSec = Math.max(0, Number(ext.getSetting("showAfterSeconds", 0)));
+  var position = String(ext.getSetting("pillPosition", "top_center")).trim() || "top_center";
+  var showDaily = Boolean(ext.getSetting("showDailyTotal", true));
+
+  var elapsed = Number(sess.elapsedSeconds || 0);
+  var todaySec = Number(sess.todaySeconds || 0);
+  var swipes = Number(sess.swipeCount || 0);
+
+  if (elapsed < showAfterSec) {
+    ext.hud.clear();
+    return;
+  }
+
+  var appName = APP_LABELS[screen.packageName] || "Feed";
+  var limitSec = limitMin * 60;
+  var ratio = Math.min(1.0, elapsed / limitSec);
+
+  var timeStr = fmtDuration(elapsed);
+  var swipeStr = swipes === 1 ? "1 swipe" : swipes + " swipes";
+
+  var badgeColor = "#0F172A";
+  var accentColor = "#10B981";
+  var prefix = "";
+  var sublabel = "";
+
+  if (elapsed >= limitSec) {
+    badgeColor = "#7F1D1D";
+    accentColor = "#F87171";
+    prefix = "Over limit · ";
+    var overMin = Math.max(1, Math.floor((elapsed - limitSec) / 60));
+    sublabel = showDaily && todaySec >= 60
+      ? "Take a breather? · Today " + fmtMinutes(todaySec)
+      : "+" + overMin + "m past " + limitMin + "m limit · Take a breather?";
+  } else if (ratio >= 0.70) {
+    badgeColor = "#451A03";
+    accentColor = "#F59E0B";
+    var leftSec = Math.max(1, limitSec - elapsed);
+    sublabel = showDaily && todaySec >= 60
+      ? fmtDuration(leftSec) + " left · Today " + fmtMinutes(todaySec)
+      : fmtDuration(leftSec) + " left before " + limitMin + "m limit";
+  } else if (showDaily && todaySec >= 120) {
+    sublabel = "Today: " + fmtMinutes(todaySec);
+  }
+
+  ext.hud.showPill({
+    label: prefix + appName + " · " + timeStr + " · " + swipeStr,
+    sublabel: sublabel,
+    badgeColor: badgeColor,
+    textColor: "#F8FAFC",
+    accentColor: accentColor,
+    position: position,
+    progress: ratio
+  });
+}
+"""
 
     private const val X_AI_SLOP_SCRIPT = """
 // X AI Slop Tagger — On-device Multi-Signal Heuristic Extension

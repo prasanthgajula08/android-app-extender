@@ -17,6 +17,7 @@ import com.appextender.app.BuildConfig
 import com.appextender.app.model.ExtensionRunResult
 import com.appextender.app.model.ScreenBounds
 import com.appextender.app.model.ScreenSnapshot
+import com.appextender.app.model.SessionStats
 import com.appextender.app.model.UiNodeSnapshot
 import com.appextender.app.service.ExtenderAccessibilityService
 import com.appextender.app.ui.theme.AppExtenderTheme
@@ -121,6 +122,14 @@ class MainActivity : ComponentActivity() {
             packageName = targetPkg,
             screenWidth = 1080,
             screenHeight = 2400,
+            session = SessionStats(
+                packageName = targetPkg,
+                elapsedSeconds = 495L,
+                todaySeconds = 1320L,
+                swipeCount = 34,
+                todaySwipes = 96,
+                eventType = "tick"
+            ),
             nodes = listOf(
                 UiNodeSnapshot(
                     id = 0,
