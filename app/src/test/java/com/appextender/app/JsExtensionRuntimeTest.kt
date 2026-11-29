@@ -50,6 +50,8 @@ class JsExtensionRuntimeTest {
         assertNull(calm.error)
         assertEquals(1, calm.hudPills.size)
         assertEquals("island", calm.hudPills.first().position)
+        assertEquals("ring", calm.hudPills.first().progressStyle)
+        assertEquals("", calm.hudPills.first().sublabel)
         assertEquals("2m 00s", calm.hudPills.first().leftText)
         assertEquals("8 sw", calm.hudPills.first().rightText)
         assertEquals("#10B981", calm.hudPills.first().accentColorHex)
@@ -66,7 +68,8 @@ class JsExtensionRuntimeTest {
         assertNull(warn.error)
         assertEquals("#F59E0B", warn.hudPills.first().accentColorHex)
         assertEquals("8m 00s", warn.hudPills.first().leftText)
-        assertTrue(warn.hudPills.first().sublabel.contains("IG"))
+        assertEquals("ring", warn.hudPills.first().progressStyle)
+        assertEquals("", warn.hudPills.first().sublabel)
 
         val over = runtime.runExtension(
             ext,
@@ -80,7 +83,8 @@ class JsExtensionRuntimeTest {
         assertNull(over.error)
         assertEquals("#000000", over.hudPills.first().badgeColorHex)
         assertEquals("#EF4444", over.hudPills.first().accentColorHex)
-        assertTrue(over.hudPills.first().sublabel.contains("over limit"))
+        assertEquals("ring", over.hudPills.first().progressStyle)
+        assertEquals("", over.hudPills.first().sublabel)
     }
 
     @Test

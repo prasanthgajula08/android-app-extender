@@ -172,6 +172,24 @@ class OverlayCanvasView(context: Context) : View(context) {
         style = Paint.Style.FILL
     }
 
+    private val ringTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(2.4f)
+        color = Color.argb(48, 255, 255, 255)
+    }
+
+    private val ringArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(2.5f)
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    private val ringGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(5.5f)
+        strokeCap = Paint.Cap.ROUND
+    }
+
     private val cardRect = RectF()
     private val accentBarRect = RectF()
     private val pillRect = RectF()
@@ -179,6 +197,7 @@ class OverlayCanvasView(context: Context) : View(context) {
     private val islandClipPath = Path()
     private val progressTrackRect = RectF()
     private val progressFillRect = RectF()
+    private val ringRect = RectF()
     private val cutoutRectCache = RectF()
 
     init {
@@ -340,6 +359,8 @@ class OverlayCanvasView(context: Context) : View(context) {
         val subStr = pill.sublabel.take(48)
         val hasSub = subStr.isNotBlank()
         val hasProgress = pill.progress >= 0f
+        val isRingProgress = hasProgress && pill.progressStyle.equals("ring", ignoreCase = true)
+        val isBarProgress = hasProgress && !isRingProgress
 
         val bgColor = parseColorSafe(pill.badgeColorHex, Color.BLACK)
         val textColor = parseColorSafe(pill.textColorHex, Color.WHITE)
@@ -347,10 +368,12 @@ class OverlayCanvasView(context: Context) : View(context) {
 
         val dotR = dp(3.6f)
         val dotGap = dp(6f)
-        val outerPad = dp(12f)
-        val holeClearance = dp(8f)
+        val outerPad = dp(13f)
+        val showLeftDot = !isRingProgress
+        val ringExtraRadius = if (isRingProgress) dp(3.5f) else 0f
+        val holeClearance = dp(8f) + ringExtraRadius
 
-        val leftContentW = dotR * 2f + dotGap + wingTextPaint.measureText(leftStr)
+        val leftContentW = (if (showLeftDot) dotR * 2f + dotGap else 0f) + wingTextPaint.measureText(leftStr)
         val rightContentW = if (rightStr.isNotBlank()) wingTextPaint.measureText(rightStr) else dp(8f)
 
         val maxWingSpan = ((viewW * 0.42f) - holeDiam / 2f).coerceAtLeast(dp(58f))
@@ -361,9 +384,9 @@ class OverlayCanvasView(context: Context) : View(context) {
             holeDiam / 2f + compactWingSpan.coerceAtMost(maxWingSpan),
             subNeededHalfW.coerceAtMost(viewW * 0.45f)
         )
-        val compactHeight = maxOf(holeDiam + dp(8f), dp(31f))
+        val compactHeight = maxOf(holeDiam + (if (isRingProgress) dp(11f) else dp(8f)), dp(32f))
         val subLineH = if (hasSub) hudSublabelPaint.fontMetrics.let { it.descent - it.ascent } + dp(8f) else 0f
-        val progressExtraH = if (hasProgress) dp(7f) else 0f
+        val progressExtraH = if (isBarProgress) dp(7f) else 0f
         val expandedTargetH = compactHeight + subLineH + progressExtraH
         val expandedCornerR = if (hasSub) dp(22f) else expandedTargetH / 2f
 
@@ -486,24 +509,29 @@ class OverlayCanvasView(context: Context) : View(context) {
             val holeLeftBound = holeCx - holeDiam / 2f - holeClearance
             val holeRightBound = holeCx + holeDiam / 2f + holeClearance
 
-            // Left wing: pulsing status dot + left text
-            val dotCx = hudRect.left + outerPad + dotR + bloomSlide
-            if (pulseWave > 0.02f) {
-                hudDotHaloPaint.color = Color.argb(
-                    (pulseWave * 115f * cAlpha).toInt().coerceIn(0, 255),
+            // Left wing: optional pulsing status dot + left text
+            val leftTextX = if (showLeftDot) {
+                val dotCx = hudRect.left + outerPad + dotR + bloomSlide
+                if (pulseWave > 0.02f) {
+                    hudDotHaloPaint.color = Color.argb(
+                        (pulseWave * 115f * cAlpha).toInt().coerceIn(0, 255),
+                        Color.red(currentAccent),
+                        Color.green(currentAccent),
+                        Color.blue(currentAccent)
+                    )
+                    canvas.drawCircle(dotCx, headerCenterY, dotR + dp(3.5f) * pulseWave, hudDotHaloPaint)
+                }
+                hudDotPaint.color = Color.argb(
+                    (255f * cAlpha).toInt().coerceIn(0, 255),
                     Color.red(currentAccent),
                     Color.green(currentAccent),
                     Color.blue(currentAccent)
                 )
-                canvas.drawCircle(dotCx, headerCenterY, dotR + dp(3.5f) * pulseWave, hudDotHaloPaint)
+                canvas.drawCircle(dotCx, headerCenterY, dotR, hudDotPaint)
+                dotCx + dotR + dotGap
+            } else {
+                hudRect.left + outerPad + bloomSlide
             }
-            hudDotPaint.color = Color.argb(
-                (255f * cAlpha).toInt().coerceIn(0, 255),
-                Color.red(currentAccent),
-                Color.green(currentAccent),
-                Color.blue(currentAccent)
-            )
-            canvas.drawCircle(dotCx, headerCenterY, dotR, hudDotPaint)
 
             wingTextPaint.color = Color.argb(
                 (255f * cAlpha).toInt().coerceIn(0, 255),
@@ -512,7 +540,6 @@ class OverlayCanvasView(context: Context) : View(context) {
                 Color.blue(textColor)
             )
 
-            val leftTextX = dotCx + dotR + dotGap
             val leftMaxW = (holeLeftBound - leftTextX).coerceAtLeast(dp(16f))
             if (leftStr.isNotBlank()) {
                 canvas.drawText(
@@ -521,6 +548,41 @@ class OverlayCanvasView(context: Context) : View(context) {
                     wingBaseline,
                     wingTextPaint
                 )
+            }
+
+            // Center camera-hole circular progress ring (wraps snugly around the round punch-hole!)
+            if (isRingProgress) {
+                val ringRadius = (holeDiam / 2f) + dp(2.3f)
+                ringRect.set(
+                    holeCx - ringRadius,
+                    headerCenterY - ringRadius,
+                    holeCx + ringRadius,
+                    headerCenterY + ringRadius
+                )
+                ringTrackPaint.alpha = (55f * cAlpha).toInt().coerceIn(0, 255)
+                canvas.drawOval(ringRect, ringTrackPaint)
+
+                val clamped = progressSpring.value.coerceIn(0f, 1f)
+                val sweepDeg = (clamped * 360f).coerceAtLeast(if (clamped > 0f) 6f else 0f)
+                if (sweepDeg > 0f) {
+                    if (pulseWave > 0.02f || clamped >= 0.70f) {
+                        val glowAlpha = ((if (clamped >= 0.70f) 70f else 0f) + pulseWave * 75f) * cAlpha
+                        ringGlowPaint.color = Color.argb(
+                            glowAlpha.toInt().coerceIn(0, 255),
+                            Color.red(currentAccent),
+                            Color.green(currentAccent),
+                            Color.blue(currentAccent)
+                        )
+                        canvas.drawArc(ringRect, -90f, sweepDeg, false, ringGlowPaint)
+                    }
+                    ringArcPaint.color = Color.argb(
+                        (255f * cAlpha).toInt().coerceIn(0, 255),
+                        Color.red(currentAccent),
+                        Color.green(currentAccent),
+                        Color.blue(currentAccent)
+                    )
+                    canvas.drawArc(ringRect, -90f, sweepDeg, false, ringArcPaint)
+                }
             }
 
             // Right wing: right-aligned text gliding smoothly out to the right of the camera hole
@@ -551,8 +613,8 @@ class OverlayCanvasView(context: Context) : View(context) {
                 canvas.drawText(drawnSub, subX, subBaseline, hudSublabelPaint)
             }
 
-            // Smoothly animated progress bar inset along the bottom edge
-            if (hasProgress) {
+            // Optional horizontal progress bar for extensions using progressStyle="bar"
+            if (isBarProgress) {
                 val barPadH = if (hasSub) dp(18f) else dp(20f)
                 val barH = dp(2.6f)
                 val barTop = hudRect.bottom - dp(5.5f)

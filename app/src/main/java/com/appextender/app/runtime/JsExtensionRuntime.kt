@@ -383,6 +383,7 @@ class JsExtensionRuntime(
                 val accentColor = readString(optsArg, "accentColor", manifest.accentColorHex)
                 val position = readString(optsArg, "position", "island")
                 val progress = readFloat(optsArg, "progress", -1f)
+                val progressStyle = readString(optsArg, "progressStyle", "bar")
                 val verticalOffsetDp = readFloat(optsArg, "verticalOffsetDp", 0f).coerceIn(-20f, 30f)
 
                 if (emittedHudPills.size < MAX_HUD_PILLS_PER_FRAME) {
@@ -398,6 +399,7 @@ class JsExtensionRuntime(
                             accentColorHex = accentColor,
                             position = position,
                             progress = progress,
+                            progressStyle = progressStyle,
                             verticalOffsetDp = verticalOffsetDp
                         )
                     )

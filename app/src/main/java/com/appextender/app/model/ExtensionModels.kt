@@ -140,6 +140,7 @@ data class HudPill(
     val accentColorHex: String = "#10B981",
     val position: String = "island",
     val progress: Float = -1f,
+    val progressStyle: String = "bar",
     val verticalOffsetDp: Float = 0f
 )
 

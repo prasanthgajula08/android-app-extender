@@ -15,9 +15,9 @@ object BuiltInExtensions {
     fun doomscrollSpeedometer(): ExtensionManifest = ExtensionManifest(
         id = DOOMSCROLL_ID,
         name = "Doomscroll Speedometer",
-        version = "1.1.1",
+        version = "1.2.0",
         author = "AppExtender",
-        description = "Wraps a pure OLED Dynamic Island directly around your Pixel camera punch-hole showing live session time on the left wing and swipe count on the right wing across X, Instagram, YouTube, TikTok, Reddit, Threads, and Facebook. Persists across app updates & restarts.",
+        description = "Wraps a minimal OLED Dynamic Island directly around your Pixel camera punch-hole with a glowing circular progress ring hugging the camera lens, live time on the left, and swipe count on the right across X, Instagram, YouTube, TikTok, Reddit, Threads, and Facebook.",
         category = "Wellbeing",
         accentColorHex = "#10B981",
         targetPackages = listOf(
@@ -42,7 +42,7 @@ object BuiltInExtensions {
             SettingDefinition(
                 key = "sessionLimitMin",
                 title = "Limit Alert (minutes)",
-                description = "Dynamic Island shifts emerald → amber (70%) → red and expands when you cross this limit.",
+                description = "Camera progress ring fills clockwise and shifts emerald → amber (70%) → red when you cross this limit.",
                 type = SettingType.SLIDER,
                 defaultValue = "15",
                 min = 1f,
@@ -75,13 +75,6 @@ object BuiltInExtensions {
                 description = "Use 'island' for camera punch-hole Dynamic Island, or 'bottom_center' for bottom pill.",
                 type = SettingType.TEXT,
                 defaultValue = "island"
-            ),
-            SettingDefinition(
-                key = "showDailyTotal",
-                title = "Show Daily Total in Expanded View",
-                description = "Displays cumulative time spent in the app today when warning/over limit.",
-                type = SettingType.TOGGLE,
-                defaultValue = "true"
             )
         ),
         script = DOOMSCROLL_SCRIPT.trimIndent()
@@ -133,7 +126,6 @@ function onScreenUpdate(screen) {
   var showAfterSec = Math.max(0, Number(ext.getSetting("showAfterSeconds", 0)));
   var verticalOffsetDp = Number(ext.getSetting("verticalOffsetDp", 0));
   var position = String(ext.getSetting("pillPosition", "island")).trim() || "island";
-  var showDaily = Boolean(ext.getSetting("showDailyTotal", true));
 
   var sessionElapsed = Number(sess.elapsedSeconds || 0);
   var todaySec = Number(sess.todaySeconds || 0);
@@ -152,36 +144,24 @@ function onScreenUpdate(screen) {
   var timeStr = fmtDuration(elapsed);
   var swipeCompact = swipes + " sw";
 
-  var badgeColor = "#000000";
   var accentColor = "#10B981";
-  var sublabel = "";
-
   if (elapsed >= limitSec) {
-    badgeColor = "#000000";
     accentColor = "#EF4444";
-    var overMin = Math.max(1, Math.floor((elapsed - limitSec) / 60));
-    sublabel = showDaily && !dailyMode && todaySec >= 60
-      ? appName + " over limit · Take a breather? · Today " + fmtMinutes(todaySec)
-      : appName + " +" + overMin + "m over " + limitMin + "m limit · Take a breather?";
   } else if (ratio >= 0.70) {
-    badgeColor = "#000000";
     accentColor = "#F59E0B";
-    var leftSec = Math.max(1, limitSec - elapsed);
-    sublabel = showDaily && !dailyMode && todaySec >= 60
-      ? appName + " · " + fmtDuration(leftSec) + " left · Today " + fmtMinutes(todaySec)
-      : appName + " · " + fmtDuration(leftSec) + " left before " + limitMin + "m limit";
   }
 
   ext.hud.showPill({
     leftText: timeStr,
     rightText: swipeCompact,
     label: appName + " · " + timeStr + " · " + swipeCompact,
-    sublabel: sublabel,
-    badgeColor: badgeColor,
+    sublabel: "",
+    badgeColor: "#000000",
     textColor: "#F8FAFC",
     accentColor: accentColor,
     position: position,
     progress: ratio,
+    progressStyle: "ring",
     verticalOffsetDp: verticalOffsetDp
   });
 }
