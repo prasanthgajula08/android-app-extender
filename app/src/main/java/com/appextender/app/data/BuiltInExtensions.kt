@@ -2,6 +2,7 @@ package com.appextender.app.data
 
 import com.appextender.app.model.ExtensionManifest
 import com.appextender.app.model.SettingDefinition
+import com.appextender.app.model.SettingOption
 import com.appextender.app.model.SettingType
 
 object BuiltInExtensions {
@@ -15,7 +16,7 @@ object BuiltInExtensions {
     fun doomscrollSpeedometer(): ExtensionManifest = ExtensionManifest(
         id = DOOMSCROLL_ID,
         name = "Doomscroll Speedometer",
-        version = "1.2.0",
+        version = "1.2.1",
         author = "AppExtender",
         description = "Wraps a minimal OLED Dynamic Island directly around your Pixel camera punch-hole with a glowing circular progress ring hugging the camera lens, live time on the left, and swipe count on the right across X, Instagram, YouTube, TikTok, Reddit, Threads, and Facebook.",
         category = "Wellbeing",
@@ -72,9 +73,15 @@ object BuiltInExtensions {
             SettingDefinition(
                 key = "pillPosition",
                 title = "Display Mode",
-                description = "Use 'island' for camera punch-hole Dynamic Island, or 'bottom_center' for bottom pill.",
-                type = SettingType.TEXT,
-                defaultValue = "island"
+                description = "Choose where the Doomscroll Speedometer appears on screen.",
+                type = SettingType.SELECT,
+                defaultValue = "island",
+                options = listOf(
+                    SettingOption("island", "Dynamic Island (Camera Hole)"),
+                    SettingOption("bottom_center", "Bottom Floating Pill"),
+                    SettingOption("top_left", "Top Left Pill"),
+                    SettingOption("top_right", "Top Right Pill")
+                )
             )
         ),
         script = DOOMSCROLL_SCRIPT.trimIndent()

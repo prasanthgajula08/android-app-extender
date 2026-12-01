@@ -13,9 +13,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -40,6 +45,7 @@ import com.appextender.app.model.InstalledExtension
 import com.appextender.app.model.SettingType
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExtensionDetailDialog(
     extension: InstalledExtension,
@@ -191,6 +197,56 @@ fun ExtensionDetailDialog(
                                             modifier = Modifier.fillMaxWidth(),
                                             shape = RoundedCornerShape(12.dp)
                                         )
+                                    }
+                                }
+
+                                SettingType.SELECT -> {
+                                    var expanded by remember(def.key) { mutableStateOf(false) }
+                                    val selectedLabel = def.options
+                                        .firstOrNull { it.value.equals(currentVal, ignoreCase = true) }
+                                        ?.label
+                                        ?: currentVal
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(def.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                        if (def.description.isNotBlank()) {
+                                            Text(
+                                                text = def.description,
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        ExposedDropdownMenuBox(
+                                            expanded = expanded,
+                                            onExpandedChange = { expanded = !expanded }
+                                        ) {
+                                            OutlinedTextField(
+                                                value = selectedLabel,
+                                                onValueChange = {},
+                                                readOnly = true,
+                                                singleLine = true,
+                                                trailingIcon = {
+                                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+                                                },
+                                                modifier = Modifier
+                                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                                    .fillMaxWidth(),
+                                                shape = RoundedCornerShape(12.dp)
+                                            )
+                                            ExposedDropdownMenu(
+                                                expanded = expanded,
+                                                onDismissRequest = { expanded = false }
+                                            ) {
+                                                def.options.forEach { opt ->
+                                                    DropdownMenuItem(
+                                                        text = { Text(opt.label) },
+                                                        onClick = {
+                                                            onUpdateSetting(def.key, opt.value)
+                                                            expanded = false
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -6,8 +6,15 @@ import kotlinx.serialization.Serializable
 enum class SettingType {
     SLIDER,
     TOGGLE,
-    TEXT
+    TEXT,
+    SELECT
 }
+
+@Serializable
+data class SettingOption(
+    val value: String,
+    val label: String
+)
 
 @Serializable
 data class SettingDefinition(
@@ -18,7 +25,8 @@ data class SettingDefinition(
     val defaultValue: String,
     val min: Float = 0f,
     val max: Float = 100f,
-    val step: Float = 1f
+    val step: Float = 1f,
+    val options: List<SettingOption> = emptyList()
 )
 
 @Serializable
