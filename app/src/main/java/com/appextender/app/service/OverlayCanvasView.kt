@@ -196,6 +196,19 @@ class OverlayCanvasView(context: Context) : View(context) {
         strokeCap = Paint.Cap.ROUND
     }
 
+    private val bannedShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(4.6f)
+        strokeCap = Paint.Cap.ROUND
+        color = Color.argb(145, 0, 0, 0)
+    }
+
+    private val bannedRedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(2.8f)
+        strokeCap = Paint.Cap.ROUND
+    }
+
     private val cardRect = RectF()
     private val accentBarRect = RectF()
     private val pillRect = RectF()
@@ -709,6 +722,32 @@ class OverlayCanvasView(context: Context) : View(context) {
             val bottom = (tag.bounds.bottom - offsetY).coerceIn(0f, viewH)
 
             if (right - left < dp(20f) || bottom - top < dp(20f)) continue
+
+            // Crisp vector "banned / prohibited" symbol (🚫) centered over an icon — transparent background!
+            if (tag.style.equals("banned", ignoreCase = true)) {
+                val cx = (left + right) / 2f
+                val cy = (top + bottom) / 2f
+                val radius = (minOf(right - left, bottom - top) * 0.27f).coerceIn(dp(12f), dp(17f))
+                val slashOffset = radius * 0.68f
+                val symColor = parseColorSafe(tag.badgeColorHex, Color.parseColor("#EF4444"))
+
+                // Subtle dark halo behind ring & slash for crisp contrast on dark and light bars
+                canvas.drawCircle(cx, cy, radius, bannedShadowPaint)
+                canvas.drawLine(
+                    cx - slashOffset, cy - slashOffset,
+                    cx + slashOffset, cy + slashOffset,
+                    bannedShadowPaint
+                )
+
+                bannedRedPaint.color = symColor
+                canvas.drawCircle(cx, cy, radius, bannedRedPaint)
+                canvas.drawLine(
+                    cx - slashOffset, cy - slashOffset,
+                    cx + slashOffset, cy + slashOffset,
+                    bannedRedPaint
+                )
+                continue
+            }
 
             // Clean solid mask mode (hides static UI chrome like YouTube's Shorts bottom tab)
             if (tag.style.equals("mask", ignoreCase = true)) {

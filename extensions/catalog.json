@@ -4,9 +4,9 @@
     {
       "id": "youtube-no-shorts",
       "name": "YouTube Shorts Remover",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "author": "AppExtender",
-      "description": "Cleanly masks out the Shorts tab from YouTube's bottom bar and immediately kicks you back out if Shorts opens from the bar, Home feed, or Search.",
+      "description": "Puts a crisp red banned symbol (\ud83d\udeab) right over YouTube's Shorts tab with a transparent backdrop and immediately exits the Shorts player if you open any Short.",
       "category": "Wellbeing",
       "accentColorHex": "#FF0033",
       "targetPackages": [
@@ -20,45 +20,30 @@
       ],
       "settingsSchema": [
         {
-          "key": "hideShortsTab",
-          "title": "Hide Shorts Tab in Bottom Bar",
-          "description": "Masks the Shorts icon in YouTube's bottom navigation bar to match your YouTube theme.",
-          "type": "TOGGLE",
-          "defaultValue": "true"
-        },
-        {
-          "key": "barTheme",
-          "title": "YouTube Bottom Bar Theme",
-          "description": "Auto-Blend samples YouTube's live translucent bottom bar color so the Shorts tab vanishes seamlessly.",
+          "key": "tabStyle",
+          "title": "Shorts Tab Overlay Style",
+          "description": "Choose how to mark or hide the Shorts tab in YouTube's bottom bar.",
           "type": "SELECT",
-          "defaultValue": "auto",
+          "defaultValue": "banned",
           "options": [
             {
-              "value": "auto",
-              "label": "Auto-Blend (Live Match)"
+              "value": "banned",
+              "label": "Red Banned Symbol (\ud83d\udeab)"
             },
             {
-              "value": "frosted_dark",
-              "label": "Frosted Dark (#373737)"
+              "value": "mask",
+              "label": "Auto-Blend Cover"
             },
             {
-              "value": "dark",
-              "label": "YouTube Dark (#212121)"
-            },
-            {
-              "value": "amoled",
-              "label": "Pure Black (#000000)"
-            },
-            {
-              "value": "light",
-              "label": "YouTube Light (#FFFFFF)"
+              "value": "none",
+              "label": "No Overlay (Auto-Exit Only)"
             }
           ]
         },
         {
           "key": "blockShortsPlayer",
           "title": "Auto-Exit Shorts Player",
-          "description": "Instantly returns to Home or presses Back if you accidentally open any Short.",
+          "description": "Instantly returns to Home or presses Back if you open any Short.",
           "type": "TOGGLE",
           "defaultValue": "true"
         },
@@ -80,7 +65,7 @@
           "step": 1.0
         }
       ],
-      "script": "// YouTube Shorts Remover \u2014 Visually hides the Shorts tab & auto-exits Shorts player\nvar BAR_COLORS = {\n  \"auto\": \"auto\",\n  \"frosted_dark\": \"#373737\",\n  \"dark\": \"#212121\",\n  \"amoled\": \"#000000\",\n  \"light\": \"#FFFFFF\"\n};\n\nfunction findNodeById(nodesById, id) {\n  return nodesById[id] || null;\n}\n\nfunction isBottomBarCandidate(b, sw, sh) {\n  if (!b) return false;\n  var w = b.right - b.left;\n  var h = b.bottom - b.top;\n  return b.top >= sh * 0.84 && b.bottom <= sh + 20 && w >= 40 && w <= sw * 0.36 && h >= 40 && h <= sh * 0.14;\n}\n\nfunction onScreenUpdate(screen) {\n  var nodes = screen.nodes || [];\n  var sw = screen.screenWidth || 1080;\n  var sh = screen.screenHeight || 2400;\n  var now = Number(screen.timestampMs || 0);\n\n  var hideTab = Boolean(ext.getSetting(\"hideShortsTab\", true));\n  var blockPlayer = Boolean(ext.getSetting(\"blockShortsPlayer\", true));\n  var barTheme = String(ext.getSetting(\"barTheme\", \"auto\")).trim().toLowerCase();\n  var showIsland = Boolean(ext.getSetting(\"showDynamicIslandFeedback\", true));\n  var verticalOffsetDp = Number(ext.getSetting(\"verticalOffsetDp\", 0));\n\n  var maskColor = BAR_COLORS[barTheme] || \"auto\";\n\n  var nodesById = {};\n  for (var i = 0; i < nodes.length; i++) {\n    nodesById[nodes[i].id] = nodes[i];\n  }\n\n  var homeTab = null;\n  var shortsTab = null;\n  var isInShortsPlayer = false;\n  var hasRemix = false;\n  var hasShortLike = false;\n  var hasStandardWatchPlayer = false;\n\n  for (var j = 0; j < nodes.length; j++) {\n    var n = nodes[j];\n    var txt = (n.text || \"\").trim();\n    var cd = (n.contentDescription || \"\").trim();\n    var label = (txt || cd).toLowerCase();\n    var vid = (n.viewId || \"\").toLowerCase();\n    var b = n.bounds;\n\n    // Detect Shorts Reel Player\n    if (\n      vid.indexOf(\"reel_recycler\") !== -1 ||\n      vid.indexOf(\"reel_watch\") !== -1 ||\n      vid.indexOf(\"reel_player\") !== -1 ||\n      vid.indexOf(\"reel_progress_bar\") !== -1 ||\n      vid.indexOf(\"reel_dyn_remix\") !== -1 ||\n      vid.indexOf(\"reel_pivot\") !== -1 ||\n      vid.indexOf(\"shorts_player\") !== -1\n    ) {\n      isInShortsPlayer = true;\n    }\n    if (vid.indexOf(\"watch_player\") !== -1 || vid.indexOf(\"next_gen_watch\") !== -1) {\n      hasStandardWatchPlayer = true;\n    }\n    if (label === \"remix\" || label === \"remix this video\") {\n      hasRemix = true;\n    }\n    if (label === \"like this video\" || label === \"dislike this video\") {\n      hasShortLike = true;\n    }\n\n    // Locate YouTube bottom navigation bar Home & Shorts tabs\n    if (isBottomBarCandidate(b, sw, sh)) {\n      if (label === \"home\") {\n        // Prefer clickable container so bounds cover icon + text\n        var hTarget = n;\n        if (!hTarget.isClickable && hTarget.parentId >= 0) {\n          var hp = findNodeById(nodesById, hTarget.parentId);\n          if (hp && hp.isClickable && isBottomBarCandidate(hp.bounds, sw, sh)) hTarget = hp;\n        }\n        if (!homeTab || (hTarget.bounds.right - hTarget.bounds.left) > (homeTab.bounds.right - homeTab.bounds.left)) {\n          homeTab = hTarget;\n        }\n      } else if (label === \"shorts\") {\n        var sTarget = n;\n        if (!sTarget.isClickable && sTarget.parentId >= 0) {\n          var sp = findNodeById(nodesById, sTarget.parentId);\n          if (sp && sp.isClickable && isBottomBarCandidate(sp.bounds, sw, sh)) sTarget = sp;\n        }\n        if (!shortsTab || (sTarget.bounds.right - sTarget.bounds.left) > (shortsTab.bounds.right - shortsTab.bounds.left)) {\n          shortsTab = sTarget;\n        }\n      }\n    }\n  }\n\n  if (!isInShortsPlayer && hasRemix && hasShortLike && !hasStandardWatchPlayer) {\n    isInShortsPlayer = true;\n  }\n\n  var lastBlockTs = Number(ext.storage.get(\"last_block_ts\") || 0);\n  var blockCount = Number(ext.storage.get(\"block_count\") || 0);\n\n  // Brief 2.2s Dynamic Island confirmation when a Short is blocked\n  if (showIsland && lastBlockTs > 0 && now > 0 && (now - lastBlockTs) < 2200) {\n    ext.hud.showPill({\n      leftText: \"Shorts Blocked\",\n      rightText: blockCount + \" blocked\",\n      label: \"Shorts Blocked \u00b7 \" + blockCount + \" blocked\",\n      sublabel: \"\",\n      badgeColor: \"#000000\",\n      textColor: \"#F8FAFC\",\n      accentColor: \"#FF0033\",\n      position: \"island\",\n      progress: -1,\n      verticalOffsetDp: verticalOffsetDp\n    });\n  } else {\n    ext.hud.clear();\n  }\n\n  // Layer 1: Visually hide the static Shorts bottom nav tab with a seamless matching cover\n  if (hideTab && homeTab && shortsTab && !isInShortsPlayer) {\n    ext.overlay.drawTag(shortsTab.bounds, {\n      style: \"mask\",\n      badgeColor: maskColor,\n      dimOpacity: 1.0,\n      label: \"\"\n    });\n  }\n\n  // Layer 2: Auto-escape immediately if Shorts player opens (from hidden tab, Home shelf, or Search)\n  if (blockPlayer && isInShortsPlayer) {\n    var canAct = (lastBlockTs === 0 || now === 0 || (now - lastBlockTs) >= 1200);\n    if (canAct) {\n      var acted = false;\n      if (homeTab) {\n        acted = ext.actions.clickNode(homeTab);\n      } else {\n        acted = ext.actions.back();\n      }\n      if (acted) {\n        blockCount += 1;\n        ext.storage.set(\"block_count\", String(blockCount));\n        ext.storage.set(\"last_block_ts\", String(now));\n        ext.log(\"Blocked YouTube Shorts player (\" + (homeTab ? \"switched to Home\" : \"pressed Back\") + \")\");\n        if (showIsland) {\n          ext.hud.showPill({\n            leftText: \"Shorts Blocked\",\n            rightText: blockCount + \" blocked\",\n            label: \"Shorts Blocked \u00b7 \" + blockCount + \" blocked\",\n            sublabel: \"\",\n            badgeColor: \"#000000\",\n            textColor: \"#F8FAFC\",\n            accentColor: \"#FF0033\",\n            position: \"island\",\n            progress: -1,\n            verticalOffsetDp: verticalOffsetDp\n          });\n        }\n      }\n    }\n  }\n}\n"
+      "script": "// YouTube Shorts Remover \u2014 Draws a crisp red banned symbol over the Shorts tab & auto-exits Shorts player\nfunction findNodeById(nodesById, id) {\n  return nodesById[id] || null;\n}\n\nfunction isBottomBarCandidate(b, sw, sh) {\n  if (!b) return false;\n  var w = b.right - b.left;\n  var h = b.bottom - b.top;\n  return b.top >= sh * 0.84 && b.bottom <= sh + 20 && w >= 40 && w <= sw * 0.36 && h >= 40 && h <= sh * 0.14;\n}\n\nfunction onScreenUpdate(screen) {\n  var nodes = screen.nodes || [];\n  var sw = screen.screenWidth || 1080;\n  var sh = screen.screenHeight || 2400;\n  var now = Number(screen.timestampMs || 0);\n\n  var tabStyle = String(ext.getSetting(\"tabStyle\", \"banned\")).trim().toLowerCase();\n  var blockPlayer = Boolean(ext.getSetting(\"blockShortsPlayer\", true));\n  var showIsland = Boolean(ext.getSetting(\"showDynamicIslandFeedback\", true));\n  var verticalOffsetDp = Number(ext.getSetting(\"verticalOffsetDp\", 0));\n\n  var nodesById = {};\n  for (var i = 0; i < nodes.length; i++) {\n    nodesById[nodes[i].id] = nodes[i];\n  }\n\n  var homeTab = null;\n  var shortsTab = null;\n  var isInShortsPlayer = false;\n  var hasRemix = false;\n  var hasShortLike = false;\n  var hasStandardWatchPlayer = false;\n\n  for (var j = 0; j < nodes.length; j++) {\n    var n = nodes[j];\n    var txt = (n.text || \"\").trim();\n    var cd = (n.contentDescription || \"\").trim();\n    var label = (txt || cd).toLowerCase();\n    var vid = (n.viewId || \"\").toLowerCase();\n    var b = n.bounds;\n\n    if (\n      vid.indexOf(\"reel_recycler\") !== -1 ||\n      vid.indexOf(\"reel_watch\") !== -1 ||\n      vid.indexOf(\"reel_player\") !== -1 ||\n      vid.indexOf(\"reel_progress_bar\") !== -1 ||\n      vid.indexOf(\"reel_dyn_remix\") !== -1 ||\n      vid.indexOf(\"reel_pivot\") !== -1 ||\n      vid.indexOf(\"shorts_player\") !== -1\n    ) {\n      isInShortsPlayer = true;\n    }\n    if (vid.indexOf(\"watch_player\") !== -1 || vid.indexOf(\"next_gen_watch\") !== -1) {\n      hasStandardWatchPlayer = true;\n    }\n    if (label === \"remix\" || label === \"remix this video\") {\n      hasRemix = true;\n    }\n    if (label === \"like this video\" || label === \"dislike this video\") {\n      hasShortLike = true;\n    }\n\n    if (isBottomBarCandidate(b, sw, sh)) {\n      if (label === \"home\") {\n        var hTarget = n;\n        if (!hTarget.isClickable && hTarget.parentId >= 0) {\n          var hp = findNodeById(nodesById, hTarget.parentId);\n          if (hp && hp.isClickable && isBottomBarCandidate(hp.bounds, sw, sh)) hTarget = hp;\n        }\n        if (!homeTab || (hTarget.bounds.right - hTarget.bounds.left) > (homeTab.bounds.right - homeTab.bounds.left)) {\n          homeTab = hTarget;\n        }\n      } else if (label === \"shorts\") {\n        var sTarget = n;\n        if (!sTarget.isClickable && sTarget.parentId >= 0) {\n          var sp = findNodeById(nodesById, sTarget.parentId);\n          if (sp && sp.isClickable && isBottomBarCandidate(sp.bounds, sw, sh)) sTarget = sp;\n        }\n        if (!shortsTab || (sTarget.bounds.right - sTarget.bounds.left) > (shortsTab.bounds.right - shortsTab.bounds.left)) {\n          shortsTab = sTarget;\n        }\n      }\n    }\n  }\n\n  if (!isInShortsPlayer && hasRemix && hasShortLike && !hasStandardWatchPlayer) {\n    isInShortsPlayer = true;\n  }\n\n  var lastBlockTs = Number(ext.storage.get(\"last_block_ts\") || 0);\n  var blockCount = Number(ext.storage.get(\"block_count\") || 0);\n\n  if (showIsland && lastBlockTs > 0 && now > 0 && (now - lastBlockTs) < 2200) {\n    ext.hud.showPill({\n      leftText: \"Shorts Blocked\",\n      rightText: blockCount + \" blocked\",\n      label: \"Shorts Blocked \u00b7 \" + blockCount + \" blocked\",\n      sublabel: \"\",\n      badgeColor: \"#000000\",\n      textColor: \"#F8FAFC\",\n      accentColor: \"#FF0033\",\n      position: \"island\",\n      progress: -1,\n      verticalOffsetDp: verticalOffsetDp\n    });\n  } else {\n    ext.hud.clear();\n  }\n\n  // Layer 1: Clean red banned symbol centered right over YouTube's Shorts icon (transparent backdrop)\n  if (homeTab && shortsTab && !isInShortsPlayer && tabStyle !== \"none\") {\n    if (tabStyle === \"mask\") {\n      ext.overlay.drawTag(shortsTab.bounds, {\n        style: \"mask\",\n        badgeColor: \"auto\",\n        dimOpacity: 1.0,\n        label: \"\"\n      });\n    } else {\n      ext.overlay.drawTag(shortsTab.bounds, {\n        style: \"banned\",\n        badgeColor: \"#EF4444\",\n        label: \"\"\n      });\n    }\n  }\n\n  // Layer 2: Auto-escape immediately if Shorts player opens\n  if (blockPlayer && isInShortsPlayer) {\n    var canAct = (lastBlockTs === 0 || now === 0 || (now - lastBlockTs) >= 1200);\n    if (canAct) {\n      var acted = homeTab ? ext.actions.clickNode(homeTab) : ext.actions.back();\n      if (acted) {\n        blockCount += 1;\n        ext.storage.set(\"block_count\", String(blockCount));\n        ext.storage.set(\"last_block_ts\", String(now));\n        ext.log(\"Blocked YouTube Shorts player (\" + (homeTab ? \"switched to Home\" : \"pressed Back\") + \")\");\n        if (showIsland) {\n          ext.hud.showPill({\n            leftText: \"Shorts Blocked\",\n            rightText: blockCount + \" blocked\",\n            label: \"Shorts Blocked \u00b7 \" + blockCount + \" blocked\",\n            sublabel: \"\",\n            badgeColor: \"#000000\",\n            textColor: \"#F8FAFC\",\n            accentColor: \"#FF0033\",\n            position: \"island\",\n            progress: -1,\n            verticalOffsetDp: verticalOffsetDp\n          });\n        }\n      }\n    }\n  }\n}\n"
     },
     {
       "id": "youtube-jump-ahead",
