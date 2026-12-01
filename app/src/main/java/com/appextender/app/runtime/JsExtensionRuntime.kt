@@ -7,6 +7,7 @@ import com.appextender.app.model.OverlayTag
 import com.appextender.app.model.ScreenBounds
 import com.appextender.app.model.ScreenSnapshot
 import com.appextender.app.model.SettingType
+import com.appextender.app.model.UiAction
 import org.mozilla.javascript.BaseFunction
 import org.mozilla.javascript.ClassShutter
 import org.mozilla.javascript.Context
@@ -90,6 +91,7 @@ class JsExtensionRuntime(
         val manifest = extension.manifest
         val emittedTags = mutableListOf<OverlayTag>()
         val emittedHudPills = mutableListOf<HudPill>()
+        val emittedActions = mutableListOf<UiAction>()
         val emittedLogs = mutableListOf<ExtensionLogEntry>()
 
         if (!manifest.hasPermission("ui.read")) {
@@ -97,6 +99,7 @@ class JsExtensionRuntime(
                 extensionId = manifest.id,
                 tags = emptyList(),
                 hudPills = emptyList(),
+                actions = emptyList(),
                 logs = emptyList(),
                 durationMs = 0L,
                 error = "Missing required permission: ui.read"
@@ -124,6 +127,7 @@ class JsExtensionRuntime(
                 storageMap = storageMap,
                 emittedTags = emittedTags,
                 emittedHudPills = emittedHudPills,
+                emittedActions = emittedActions,
                 emittedLogs = emittedLogs
             )
             ScriptableObject.putProperty(instance.scope, "ext", extApi)
@@ -140,6 +144,7 @@ class JsExtensionRuntime(
                 extensionId = manifest.id,
                 tags = emittedTags.toList(),
                 hudPills = emittedHudPills.toList(),
+                actions = emittedActions.toList(),
                 logs = emittedLogs.toList(),
                 durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
                 error = null
@@ -162,6 +167,7 @@ class JsExtensionRuntime(
                 extensionId = manifest.id,
                 tags = emittedTags.toList(),
                 hudPills = emittedHudPills.toList(),
+                actions = emittedActions.toList(),
                 logs = emittedLogs.toList(),
                 durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
                 error = message
@@ -207,6 +213,7 @@ class JsExtensionRuntime(
         storageMap: LinkedHashMap<String, String>,
         emittedTags: MutableList<OverlayTag>,
         emittedHudPills: MutableList<HudPill>,
+        emittedActions: MutableList<UiAction>,
         emittedLogs: MutableList<ExtensionLogEntry>
     ): NativeObject {
         val manifest = extension.manifest
@@ -408,6 +415,75 @@ class JsExtensionRuntime(
             }
         })
         ScriptableObject.putProperty(extObj, "hud", hudObj)
+
+        // ext.actions.{clickNode, tap, doubleTap} — permission-gated ("ui.act") UI automation
+        val actionsObj = NativeObject()
+        val hasActPerm = manifest.hasPermission("ui.act")
+
+        ScriptableObject.putProperty(actionsObj, "clickNode", object : BaseFunction() {
+            override fun call(cx: Context, s: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
+                if (!hasActPerm || args.isEmpty() || emittedActions.isNotEmpty()) return false
+                val nodeArg = args[0] as? Scriptable ?: return false
+                val boundsArg = ScriptableObject.getProperty(nodeArg, "bounds") as? Scriptable ?: return false
+                val left = readInt(boundsArg, "left", 0)
+                val top = readInt(boundsArg, "top", 0)
+                val right = readInt(boundsArg, "right", 0)
+                val bottom = readInt(boundsArg, "bottom", 0)
+                if (right <= left || bottom <= top) return false
+
+                val text = readString(nodeArg, "text", "").ifBlank { readString(nodeArg, "contentDescription", "") }
+                val viewId = readString(nodeArg, "viewId", "")
+                emittedActions.add(
+                    UiAction(
+                        extensionId = manifest.id,
+                        type = "click_bounds",
+                        x = (left + right) / 2,
+                        y = (top + bottom) / 2,
+                        targetText = text.take(80),
+                        targetViewId = viewId.take(120)
+                    )
+                )
+                return true
+            }
+        })
+
+        ScriptableObject.putProperty(actionsObj, "tap", object : BaseFunction() {
+            override fun call(cx: Context, s: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
+                if (!hasActPerm || args.size < 2 || emittedActions.isNotEmpty()) return false
+                val x = (args[0] as? Number)?.toInt() ?: return false
+                val y = (args[1] as? Number)?.toInt() ?: return false
+                if (x <= 0 || y <= 0) return false
+                emittedActions.add(
+                    UiAction(
+                        extensionId = manifest.id,
+                        type = "tap",
+                        x = x,
+                        y = y
+                    )
+                )
+                return true
+            }
+        })
+
+        ScriptableObject.putProperty(actionsObj, "doubleTap", object : BaseFunction() {
+            override fun call(cx: Context, s: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
+                if (!hasActPerm || args.size < 2 || emittedActions.isNotEmpty()) return false
+                val x = (args[0] as? Number)?.toInt() ?: return false
+                val y = (args[1] as? Number)?.toInt() ?: return false
+                if (x <= 0 || y <= 0) return false
+                emittedActions.add(
+                    UiAction(
+                        extensionId = manifest.id,
+                        type = "double_tap",
+                        x = x,
+                        y = y
+                    )
+                )
+                return true
+            }
+        })
+
+        ScriptableObject.putProperty(extObj, "actions", actionsObj)
 
         return extObj
     }

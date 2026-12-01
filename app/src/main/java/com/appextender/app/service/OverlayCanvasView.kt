@@ -208,10 +208,14 @@ class OverlayCanvasView(context: Context) : View(context) {
 
     fun updateOverlay(newTags: List<OverlayTag>, newHudPills: List<HudPill>) {
         val prevIsland = targetIslandPill
-        val nextIsland = newHudPills.firstOrNull {
+        val islandCandidates = newHudPills.filter {
             val p = it.position.lowercase()
             p == "island" || p == "top_center"
         }
+        // Event/alert islands (e.g. YouTube Jump Ahead, Checkout Card) temporarily take priority
+        // over background passive timers like Doomscroll Speedometer, then morph smoothly back!
+        val nextIsland = islandCandidates.firstOrNull { it.extensionId != "doomscroll-speedometer" }
+            ?: islandCandidates.firstOrNull()
 
         if (tags == newTags && hudPills == newHudPills && prevIsland == nextIsland && !isCollapsing) {
             return

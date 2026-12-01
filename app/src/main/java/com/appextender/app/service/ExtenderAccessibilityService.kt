@@ -1,10 +1,12 @@
 package com.appextender.app.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
@@ -21,6 +23,7 @@ import com.appextender.app.model.HudPill
 import com.appextender.app.model.OverlayTag
 import com.appextender.app.model.ScreenBounds
 import com.appextender.app.model.ScreenSnapshot
+import com.appextender.app.model.UiAction
 import com.appextender.app.model.UiNodeSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +46,7 @@ class ExtenderAccessibilityService : AccessibilityService() {
     private var pendingEvalRunnable: Runnable? = null
     private var isLiveTickRunning: Boolean = false
     private val evalGeneration = AtomicLong(0L)
+    private val lastActionMsByExt = mutableMapOf<String, Long>()
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -227,6 +231,7 @@ class ExtenderAccessibilityService : AccessibilityService() {
         jsExecutor.execute {
             val allTags = mutableListOf<OverlayTag>()
             val allHudPills = mutableListOf<HudPill>()
+            val allActions = mutableListOf<UiAction>()
             val allLogs = mutableListOf<ExtensionLogEntry>()
             var totalMs = 0L
 
@@ -234,6 +239,7 @@ class ExtenderAccessibilityService : AccessibilityService() {
                 val result = app.jsRuntime.runExtension(ext, snapshot)
                 allTags.addAll(result.tags)
                 allHudPills.addAll(result.hudPills)
+                allActions.addAll(result.actions)
                 allLogs.addAll(result.logs)
                 totalMs += result.durationMs
             }
@@ -254,9 +260,101 @@ class ExtenderAccessibilityService : AccessibilityService() {
                 if (evalGeneration.get() == gen) {
                     attachOverlayIfNeeded()
                     overlayView?.updateOverlay(allTags, allHudPills)
+                    if (allActions.isNotEmpty()) {
+                        executeUiActions(allActions, activePackage, screenW, screenH)
+                    }
                 }
             }
         }
+    }
+
+    private fun executeUiActions(
+        actions: List<UiAction>,
+        expectedPackage: String,
+        screenW: Int,
+        screenH: Int
+    ) {
+        val root = rootInActiveWindow ?: return
+        val currentPkg = root.packageName?.toString().orEmpty()
+        if (currentPkg == packageName || (expectedPackage.isNotBlank() && currentPkg != expectedPackage)) {
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        for (action in actions) {
+            val lastMs = lastActionMsByExt[action.extensionId] ?: 0L
+            if ((now - lastMs) < ACTION_COOLDOWN_MS) continue
+            lastActionMsByExt[action.extensionId] = now
+
+            val x = action.x.coerceIn(1, (screenW - 1).coerceAtLeast(1)).toFloat()
+            val y = action.y.coerceIn(1, (screenH - 1).coerceAtLeast(1)).toFloat()
+
+            when (action.type) {
+                "click_bounds" -> {
+                    val clickedViaNode = tryClickNode(root, action.targetViewId, action.targetText)
+                    if (!clickedViaNode) {
+                        dispatchTapGesture(x, y)
+                    }
+                }
+                "tap" -> dispatchTapGesture(x, y)
+                "double_tap" -> {
+                    dispatchTapGesture(x, y)
+                    mainHandler.postDelayed({ dispatchTapGesture(x, y) }, 95L)
+                }
+            }
+            // Execute at most one gesture action per evaluation frame
+            break
+        }
+    }
+
+    private fun tryClickNode(
+        root: AccessibilityNodeInfo,
+        targetViewId: String,
+        targetText: String
+    ): Boolean {
+        if (targetViewId.isNotBlank()) {
+            val byId = runCatching { root.findAccessibilityNodeInfosByViewId(targetViewId) }.getOrNull()
+            if (!byId.isNullOrEmpty()) {
+                for (candidate in byId) {
+                    if (performClickOrClickableParent(candidate)) return true
+                }
+            }
+        }
+        if (targetText.isNotBlank()) {
+            val byText = runCatching { root.findAccessibilityNodeInfosByText(targetText) }.getOrNull()
+            if (!byText.isNullOrEmpty()) {
+                for (candidate in byText) {
+                    val txt = candidate.text?.toString().orEmpty().trim()
+                    val cd = candidate.contentDescription?.toString().orEmpty().trim()
+                    if (txt.equals(targetText, ignoreCase = true) || cd.equals(targetText, ignoreCase = true)) {
+                        if (performClickOrClickableParent(candidate)) return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private fun performClickOrClickableParent(node: AccessibilityNodeInfo): Boolean {
+        var cur: AccessibilityNodeInfo? = node
+        var hops = 0
+        while (cur != null && hops < 4) {
+            if (cur.isClickable && cur.isEnabled) {
+                if (cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+            }
+            cur = cur.parent
+            hops++
+        }
+        return false
+    }
+
+    private fun dispatchTapGesture(x: Float, y: Float) {
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 35L)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        runCatching { dispatchGesture(gesture, null, null) }
     }
 
     private fun captureNodeTree(
@@ -365,6 +463,7 @@ class ExtenderAccessibilityService : AccessibilityService() {
         private const val WINDOW_DEBOUNCE_MS = 90L
         private const val CONTENT_DEBOUNCE_MS = 110L
         private const val LIVE_TICK_INTERVAL_MS = 1000L
+        private const val ACTION_COOLDOWN_MS = 900L
 
         private val IGNORED_PACKAGES = setOf(
             "com.android.systemui",

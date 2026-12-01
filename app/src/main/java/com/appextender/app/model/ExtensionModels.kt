@@ -144,6 +144,16 @@ data class HudPill(
     val verticalOffsetDp: Float = 0f
 )
 
+@Serializable
+data class UiAction(
+    val extensionId: String,
+    val type: String, // "click_bounds", "tap", "double_tap"
+    val x: Int,
+    val y: Int,
+    val targetText: String = "",
+    val targetViewId: String = ""
+)
+
 data class ExtensionLogEntry(
     val timestampMs: Long,
     val extensionId: String,
@@ -155,6 +165,7 @@ data class ExtensionRunResult(
     val extensionId: String,
     val tags: List<OverlayTag>,
     val hudPills: List<HudPill> = emptyList(),
+    val actions: List<UiAction> = emptyList(),
     val logs: List<ExtensionLogEntry>,
     val durationMs: Long,
     val error: String? = null

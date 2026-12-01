@@ -2,6 +2,65 @@
   "catalogVersion": 1,
   "extensions": [
     {
+      "id": "youtube-jump-ahead",
+      "name": "YouTube Jump Ahead",
+      "version": "1.0.0",
+      "author": "AppExtender",
+      "description": "Automatically taps YouTube's 'Jump ahead' pill to skip in-video creator promotions & sponsors (plus optional Skip Ad auto-tap and hands-free Closed Caption sponsor detection that summons Jump ahead for you). Flashes a brief Dynamic Island confirmation when skipped.",
+      "category": "Video",
+      "accentColorHex": "#FF0033",
+      "targetPackages": [
+        "com.google.android.youtube"
+      ],
+      "permissions": [
+        "ui.read",
+        "overlay.draw",
+        "storage",
+        "ui.act"
+      ],
+      "settingsSchema": [
+        {
+          "key": "autoTapJumpAhead",
+          "title": "Auto-Tap 'Jump ahead' Pill",
+          "description": "Instantly clicks YouTube's Jump ahead button whenever it appears during a creator promo.",
+          "type": "TOGGLE",
+          "defaultValue": "true"
+        },
+        {
+          "key": "captionSponsorTrigger",
+          "title": "Hands-Free Caption Sponsor Trigger",
+          "description": "When Closed Captions (CC) are ON and hear a sponsor read ('this video is sponsored by...'), double-taps the right player side to summon YouTube's Jump ahead pill automatically.",
+          "type": "TOGGLE",
+          "defaultValue": "true"
+        },
+        {
+          "key": "autoSkipAds",
+          "title": "Also Auto-Tap 'Skip Ad'",
+          "description": "Automatically clicks YouTube's Skip / Skip Ad button when available.",
+          "type": "TOGGLE",
+          "defaultValue": "true"
+        },
+        {
+          "key": "showDynamicIslandFeedback",
+          "title": "Dynamic Island Skip Confirmation",
+          "description": "Flashes a 2.5s crimson Dynamic Island pill whenever a promo or ad is skipped.",
+          "type": "TOGGLE",
+          "defaultValue": "true"
+        },
+        {
+          "key": "verticalOffsetDp",
+          "title": "Camera Alignment Fine-Tune (dp)",
+          "description": "Nudge the Dynamic Island up (-) or down (+) around your camera hole.",
+          "type": "SLIDER",
+          "defaultValue": "0",
+          "min": -12.0,
+          "max": 16.0,
+          "step": 1.0
+        }
+      ],
+      "script": "// YouTube Jump Ahead \u2014 Auto-skips in-video creator promotions & ads\nvar JUMP_AHEAD_RE = /^(jump ahead|jump to commonly skipped|skip ahead)/i;\nvar SKIP_AD_RE = /^(skip|skip ad|skip ads)$/i;\n\nvar CAPTION_SPONSOR_PATTERNS = [\n  /\\b(this video|today'?s video|this episode)\\s+is\\s+(sponsored|brought to you)\\s+by\\b/i,\n  /\\b(thanks|thank you|shoutout)\\s+to\\s+[a-z0-9\\s]{2,28}\\s+for\\s+sponsoring\\b/i,\n  /\\bsponsored\\s+by\\s+[a-z0-9]/i,\n  /\\buse\\s+(my\\s+)?(promo\\s+)?code\\s+[a-z0-9]{2,20}\\b/i,\n  /\\b(click|check|hit)\\s+the\\s+link\\s+in\\s+the\\s+(description|pinned comment)\\b/i,\n  /\\bgo\\s+to\\s+[a-z0-9-]+\\.(com|co|io|tv)\\/[a-z0-9]+/i,\n  /\\bfirst\\s+\\d+\\s+people\\s+to\\s+(use|click|sign up)\\b/i\n];\n\nfunction findPlayerBounds(nodes, sw, sh) {\n  var best = null;\n  var bestArea = 0;\n  for (var i = 0; i < nodes.length; i++) {\n    var n = nodes[i];\n    var b = n.bounds;\n    if (!b) continue;\n    var vid = (n.viewId || \"\").toLowerCase();\n    var w = b.right - b.left;\n    var h = b.bottom - b.top;\n    if (w < sw * 0.75 || h < sh * 0.18 || h > sh * 0.72) continue;\n    if (b.top > sh * 0.45) continue;\n    if (vid.indexOf(\"player\") !== -1 || vid.indexOf(\"watch\") !== -1 || vid.indexOf(\"video\") !== -1) {\n      var a = w * h;\n      if (a > bestArea) {\n        bestArea = a;\n        best = b;\n      }\n    }\n  }\n  if (best) return best;\n  // Standard portrait YouTube 16:9 player area fallback\n  return { left: 0, top: Math.round(sh * 0.06), right: sw, bottom: Math.round(sh * 0.34) };\n}\n\nfunction isLikelyCaptionNode(node, playerBounds) {\n  var b = node.bounds;\n  if (!b || !playerBounds) return false;\n  var vid = (node.viewId || \"\").toLowerCase();\n  if (vid.indexOf(\"subtitle\") !== -1 || vid.indexOf(\"caption\") !== -1) return true;\n  // Captions sit inside the lower half of the video player\n  var insideY = b.top >= playerBounds.top && b.bottom <= playerBounds.bottom + 40;\n  var text = (node.text || \"\").trim();\n  return insideY && text.length >= 18 && text.length <= 240 && !node.isClickable;\n}\n\nfunction onScreenUpdate(screen) {\n  var nodes = screen.nodes || [];\n  var sw = screen.screenWidth || 1080;\n  var sh = screen.screenHeight || 2400;\n  var now = Number(screen.timestampMs || 0);\n\n  var autoJump = Boolean(ext.getSetting(\"autoTapJumpAhead\", true));\n  var autoSkipAds = Boolean(ext.getSetting(\"autoSkipAds\", true));\n  var captionTrigger = Boolean(ext.getSetting(\"captionSponsorTrigger\", true));\n  var showIsland = Boolean(ext.getSetting(\"showDynamicIslandFeedback\", true));\n  var verticalOffsetDp = Number(ext.getSetting(\"verticalOffsetDp\", 0));\n\n  var lastJumpTs = Number(ext.storage.get(\"last_jump_ts\") || 0);\n  var lastCaptionTriggerTs = Number(ext.storage.get(\"last_caption_trigger_ts\") || 0);\n  var lastJumpLabel = ext.storage.get(\"last_jump_label\") || \"\";\n  var skipCount = Number(ext.storage.get(\"skip_count\") || 0);\n\n  // Show sleek 2.5s Dynamic Island toast right after skipping a promo or ad\n  if (showIsland && lastJumpTs > 0 && now > 0 && (now - lastJumpTs) < 2600) {\n    ext.hud.showPill({\n      leftText: lastJumpLabel || \"Jumped Ahead\",\n      rightText: skipCount + \" skipped\",\n      label: (lastJumpLabel || \"Jumped Ahead\") + \" \u00b7 \" + skipCount + \" skipped\",\n      sublabel: \"\",\n      badgeColor: \"#000000\",\n      textColor: \"#F8FAFC\",\n      accentColor: \"#FF0033\",\n      position: \"island\",\n      progress: -1,\n      verticalOffsetDp: verticalOffsetDp\n    });\n  } else {\n    ext.hud.clear();\n  }\n\n  // Cooldown guard after clicking Jump Ahead / Skip Ad\n  var canClickNow = (lastJumpTs === 0 || now === 0 || (now - lastJumpTs) >= 2200);\n\n  if (canClickNow) {\n    // 1. Highest priority: YouTube's native \"Jump ahead\" pill (exact end of creator promo!)\n    if (autoJump) {\n      for (var i = 0; i < nodes.length; i++) {\n        var n = nodes[i];\n        var txt = (n.text || \"\").trim();\n        var cd = (n.contentDescription || \"\").trim();\n        var vid = (n.viewId || \"\").toLowerCase();\n        var b = n.bounds;\n        if (!b || (b.right - b.left) < 40 || (b.bottom - b.top) < 24) continue;\n\n        var matchedJump =\n          (txt.length > 0 && txt.length <= 55 && JUMP_AHEAD_RE.test(txt)) ||\n          (cd.length > 0 && cd.length <= 70 && JUMP_AHEAD_RE.test(cd)) ||\n          vid.indexOf(\"jump_ahead\") !== -1;\n\n        if (matchedJump) {\n          if (ext.actions.clickNode(n)) {\n            skipCount += 1;\n            ext.storage.set(\"skip_count\", String(skipCount));\n            ext.storage.set(\"last_jump_ts\", String(now));\n            ext.storage.set(\"last_jump_label\", \"Jumped Ahead\");\n            ext.log(\"Auto-clicked YouTube Jump ahead (\" + (txt || cd || vid) + \")\");\n            if (showIsland) {\n              ext.hud.showPill({\n                leftText: \"Jumped Ahead\",\n                rightText: skipCount + \" skipped\",\n                label: \"Jumped Ahead \u00b7 \" + skipCount + \" skipped\",\n                sublabel: \"\",\n                badgeColor: \"#000000\",\n                textColor: \"#F8FAFC\",\n                accentColor: \"#FF0033\",\n                position: \"island\",\n                progress: -1,\n                verticalOffsetDp: verticalOffsetDp\n              });\n            }\n            return;\n          }\n        }\n      }\n    }\n\n    // 2. Optional: Auto-click YouTube \"Skip\" / \"Skip Ad\" button\n    if (autoSkipAds) {\n      for (var j = 0; j < nodes.length; j++) {\n        var an = nodes[j];\n        var atxt = (an.text || \"\").trim();\n        var acd = (an.contentDescription || \"\").trim();\n        var avid = (an.viewId || \"\").toLowerCase();\n        var ab = an.bounds;\n        if (!ab || (ab.right - ab.left) < 40 || (ab.bottom - ab.top) < 24) continue;\n\n        var matchedSkip =\n          avid.indexOf(\"skip_ad_button\") !== -1 ||\n          ((an.isClickable || (an.className || \"\").toLowerCase().indexOf(\"button\") !== -1) &&\n            ((atxt.length > 0 && atxt.length <= 16 && SKIP_AD_RE.test(atxt)) ||\n             (acd.length > 0 && acd.length <= 16 && SKIP_AD_RE.test(acd))));\n\n        if (matchedSkip) {\n          if (ext.actions.clickNode(an)) {\n            skipCount += 1;\n            ext.storage.set(\"skip_count\", String(skipCount));\n            ext.storage.set(\"last_jump_ts\", String(now));\n            ext.storage.set(\"last_jump_label\", \"Skipped Ad\");\n            ext.log(\"Auto-clicked YouTube Skip Ad\");\n            if (showIsland) {\n              ext.hud.showPill({\n                leftText: \"Skipped Ad\",\n                rightText: skipCount + \" skipped\",\n                label: \"Skipped Ad \u00b7 \" + skipCount + \" skipped\",\n                sublabel: \"\",\n                badgeColor: \"#000000\",\n                textColor: \"#F8FAFC\",\n                accentColor: \"#FF0033\",\n                position: \"island\",\n                progress: -1,\n                verticalOffsetDp: verticalOffsetDp\n              });\n            }\n            return;\n          }\n        }\n      }\n    }\n  }\n\n  // 3. Optional Hands-Free Mode: When Closed Captions detect a creator sponsor read,\n  // double-tap the right side of the player to summon YouTube's native \"Jump ahead\" pill!\n  if (captionTrigger && (lastCaptionTriggerTs === 0 || now === 0 || (now - lastCaptionTriggerTs) >= 18000)) {\n    var playerBounds = findPlayerBounds(nodes, sw, sh);\n    var captionTexts = [];\n    for (var k = 0; k < nodes.length; k++) {\n      var cn = nodes[k];\n      if (isLikelyCaptionNode(cn, playerBounds)) {\n        captionTexts.push((cn.text || \"\").trim());\n      }\n    }\n    if (captionTexts.length > 0) {\n      var joined = captionTexts.join(\" \");\n      var sponsorDetected = false;\n      for (var p = 0; p < CAPTION_SPONSOR_PATTERNS.length; p++) {\n        if (CAPTION_SPONSOR_PATTERNS[p].test(joined)) {\n          sponsorDetected = true;\n          break;\n        }\n      }\n      if (sponsorDetected) {\n        var tapX = Math.round(playerBounds.left + (playerBounds.right - playerBounds.left) * 0.80);\n        var tapY = Math.round(playerBounds.top + (playerBounds.bottom - playerBounds.top) * 0.50);\n        if (ext.actions.doubleTap(tapX, tapY)) {\n          ext.storage.set(\"last_caption_trigger_ts\", String(now));\n          ext.log(\"Caption sponsor detected \u2014 double-tapped right player to summon Jump ahead\");\n        }\n      }\n    }\n  }\n}\n"
+    },
+    {
       "id": "checkout-card-optimizer",
       "name": "Best Card at Checkout",
       "version": "1.2.1",

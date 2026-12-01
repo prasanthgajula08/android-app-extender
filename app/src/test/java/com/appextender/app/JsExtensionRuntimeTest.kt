@@ -310,6 +310,114 @@ class JsExtensionRuntimeTest {
     }
 
     @Test
+    fun remoteCatalog_youtubeJumpAhead_clicksJumpAheadSkipsAdsAndTriggersOnSponsorCaption() {
+        val catalogFile = File("../extensions/catalog.json")
+        assertTrue(catalogFile.exists())
+        val json = Json { ignoreUnknownKeys = true }
+        val parsed = json.decodeFromString<ExtensionCatalogFile>(catalogFile.readText())
+        val manifest = parsed.extensions.firstOrNull { it.id == "youtube-jump-ahead" }
+        assertNotNull("Expected youtube-jump-ahead in catalog.json", manifest)
+
+        val runtime = JsExtensionRuntime()
+        val ext = InstalledExtension(manifest = manifest!!, enabled = true)
+
+        // 1. "Jump ahead" pill visible -> emits click_bounds action + Dynamic Island pill
+        val jumpRes = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.google.android.youtube",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                timestampMs = 10_000L,
+                nodes = listOf(
+                    UiNodeSnapshot(
+                        id = 0,
+                        text = "Jump ahead",
+                        viewId = "com.google.android.youtube:id/jump_ahead_button",
+                        isClickable = true,
+                        bounds = ScreenBounds(700, 620, 1020, 720)
+                    )
+                )
+            )
+        )
+        assertNull("Expected no error, got: ${jumpRes.error}", jumpRes.error)
+        assertEquals(1, jumpRes.actions.size)
+        assertEquals("click_bounds", jumpRes.actions.first().type)
+        assertEquals(860, jumpRes.actions.first().x)
+        assertEquals(670, jumpRes.actions.first().y)
+        assertEquals(1, jumpRes.hudPills.size)
+        assertEquals("Jumped Ahead", jumpRes.hudPills.first().leftText)
+
+        // 2. Immediate re-eval 500ms later -> cooldown prevents double-clicking same Jump ahead button
+        val cooldownRes = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.google.android.youtube",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                timestampMs = 10_500L,
+                nodes = listOf(
+                    UiNodeSnapshot(
+                        id = 0,
+                        text = "Jump ahead",
+                        isClickable = true,
+                        bounds = ScreenBounds(700, 620, 1020, 720)
+                    )
+                )
+            )
+        )
+        assertEquals(0, cooldownRes.actions.size)
+
+        // 3. Closed caption sponsor read -> emits double_tap on right side of video player
+        val captionRes = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.google.android.youtube",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                timestampMs = 40_000L,
+                nodes = listOf(
+                    UiNodeSnapshot(
+                        id = 0,
+                        viewId = "com.google.android.youtube:id/player_view",
+                        bounds = ScreenBounds(0, 120, 1080, 740)
+                    ),
+                    UiNodeSnapshot(
+                        id = 1,
+                        viewId = "com.google.android.youtube:id/subtitle_view",
+                        text = "Before we continue, this video is sponsored by Squarespace!",
+                        isClickable = false,
+                        bounds = ScreenBounds(80, 600, 1000, 700)
+                    )
+                )
+            )
+        )
+        assertNull(captionRes.error)
+        assertEquals(1, captionRes.actions.size)
+        assertEquals("double_tap", captionRes.actions.first().type)
+        assertTrue("Expected tap on right side of player", captionRes.actions.first().x > 700)
+    }
+
+    @Test
+    fun sandbox_blocksActionsWithoutUiActPermission() {
+        val runtime = JsExtensionRuntime()
+        val noActExt = InstalledExtension(
+            manifest = ExtensionManifest(
+                id = "no-act-perm",
+                name = "No Act",
+                version = "1.0.0",
+                description = "Missing ui.act",
+                targetPackages = listOf("*"),
+                permissions = listOf("ui.read"),
+                script = "function onScreenUpdate(s) { ext.actions.tap(500, 500); }"
+            )
+        )
+        val res = runtime.runExtension(noActExt, ScreenSnapshot("com.example.app", 1080, 2400))
+        assertNull(res.error)
+        assertEquals(0, res.actions.size)
+    }
+
+    @Test
     fun sandbox_abortsInfiniteLoopSafely() {
         val runtime = JsExtensionRuntime(maxExecutionMs = 150L, maxInstructions = 20_000)
         val evil = InstalledExtension(
