@@ -668,6 +668,23 @@ class OverlayCanvasView(context: Context) : View(context) {
             val right = (tag.bounds.right - offsetX).coerceIn(0f, viewW)
             val bottom = (tag.bounds.bottom - offsetY).coerceIn(0f, viewH)
 
+            if (right - left < dp(20f) || bottom - top < dp(20f)) continue
+
+            // Clean solid mask mode (hides static UI chrome like YouTube's Shorts bottom tab)
+            if (tag.style.equals("mask", ignoreCase = true)) {
+                val maskColor = parseColorSafe(tag.badgeColorHex, Color.parseColor("#0F0F0F"))
+                val maskAlpha = (tag.dimOpacity.coerceIn(0f, 1f) * 255).toInt()
+                dimPaint.color = Color.argb(
+                    maskAlpha,
+                    Color.red(maskColor),
+                    Color.green(maskColor),
+                    Color.blue(maskColor)
+                )
+                cardRect.set(left, top, right, bottom)
+                canvas.drawRect(cardRect, dimPaint)
+                continue
+            }
+
             if (right - left < dp(40f) || bottom - top < dp(24f)) continue
 
             val badgeColor = parseColorSafe(tag.badgeColorHex, Color.parseColor("#DC2626"))

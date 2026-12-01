@@ -310,6 +310,107 @@ class JsExtensionRuntimeTest {
     }
 
     @Test
+    fun remoteCatalog_youtubeShortsRemover_masksTabAndExitsShortsPlayer() {
+        val catalogFile = File("../extensions/catalog.json")
+        assertTrue(catalogFile.exists())
+        val json = Json { ignoreUnknownKeys = true }
+        val parsed = json.decodeFromString<ExtensionCatalogFile>(catalogFile.readText())
+        val manifest = parsed.extensions.firstOrNull { it.id == "youtube-no-shorts" }
+        assertNotNull("Expected youtube-no-shorts in catalog.json", manifest)
+
+        val runtime = JsExtensionRuntime()
+        val ext = InstalledExtension(manifest = manifest!!, enabled = true)
+
+        // 1. On YouTube Home with bottom nav bar -> emits opaque mask over Shorts tab
+        val homeRes = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.google.android.youtube",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                timestampMs = 5_000L,
+                nodes = listOf(
+                    UiNodeSnapshot(
+                        id = 1,
+                        text = "Home",
+                        isClickable = true,
+                        bounds = ScreenBounds(0, 2150, 216, 2320)
+                    ),
+                    UiNodeSnapshot(
+                        id = 2,
+                        text = "Shorts",
+                        isClickable = true,
+                        bounds = ScreenBounds(216, 2150, 432, 2320)
+                    )
+                )
+            )
+        )
+        assertNull("Expected no error, got: ${homeRes.error}", homeRes.error)
+        assertEquals(1, homeRes.tags.size)
+        assertEquals("mask", homeRes.tags.first().style)
+        assertEquals("#0F0F0F", homeRes.tags.first().badgeColorHex)
+        assertEquals(216, homeRes.tags.first().bounds.left)
+        assertEquals(0, homeRes.actions.size)
+
+        // 2. Inside Shorts player with bottom bar visible -> clicks Home tab & flashes Dynamic Island
+        val shortsWithBar = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.google.android.youtube",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                timestampMs = 10_000L,
+                nodes = listOf(
+                    UiNodeSnapshot(
+                        id = 0,
+                        viewId = "com.google.android.youtube:id/reel_recycler",
+                        bounds = ScreenBounds(0, 0, 1080, 2150)
+                    ),
+                    UiNodeSnapshot(
+                        id = 1,
+                        text = "Home",
+                        isClickable = true,
+                        bounds = ScreenBounds(0, 2150, 216, 2320)
+                    ),
+                    UiNodeSnapshot(
+                        id = 2,
+                        text = "Shorts",
+                        isClickable = true,
+                        bounds = ScreenBounds(216, 2150, 432, 2320)
+                    )
+                )
+            )
+        )
+        assertNull(shortsWithBar.error)
+        assertEquals(1, shortsWithBar.actions.size)
+        assertEquals("click_bounds", shortsWithBar.actions.first().type)
+        assertEquals("Home", shortsWithBar.actions.first().targetText)
+        assertEquals(1, shortsWithBar.hudPills.size)
+        assertEquals("Shorts Blocked", shortsWithBar.hudPills.first().leftText)
+
+        // 3. Inside full-screen Shorts opened from Search (no bottom bar) -> calls global Back
+        val shortsNoBar = runtime.runExtension(
+            ext,
+            ScreenSnapshot(
+                packageName = "com.google.android.youtube",
+                screenWidth = 1080,
+                screenHeight = 2400,
+                timestampMs = 15_000L,
+                nodes = listOf(
+                    UiNodeSnapshot(
+                        id = 0,
+                        viewId = "com.google.android.youtube:id/reel_watch_fragment",
+                        bounds = ScreenBounds(0, 0, 1080, 2400)
+                    )
+                )
+            )
+        )
+        assertNull(shortsNoBar.error)
+        assertEquals(1, shortsNoBar.actions.size)
+        assertEquals("back", shortsNoBar.actions.first().type)
+    }
+
+    @Test
     fun remoteCatalog_youtubeJumpAhead_clicksJumpAheadSkipsAdsAndTriggersOnSponsorCaption() {
         val catalogFile = File("../extensions/catalog.json")
         assertTrue(catalogFile.exists())

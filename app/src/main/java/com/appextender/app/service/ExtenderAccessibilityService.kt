@@ -301,6 +301,9 @@ class ExtenderAccessibilityService : AccessibilityService() {
                     dispatchTapGesture(x, y)
                     mainHandler.postDelayed({ dispatchTapGesture(x, y) }, 95L)
                 }
+                "back" -> {
+                    runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+                }
             }
             // Execute at most one gesture action per evaluation frame
             break

@@ -133,7 +133,8 @@ data class OverlayTag(
     val textColorHex: String = "#FFFFFF",
     val borderColorHex: String = "#EF4444",
     val dimOpacity: Float = 0.25f,
-    val badgePosition: String = "top_right"
+    val badgePosition: String = "top_right",
+    val style: String = "tag" // "tag" or "mask" (clean opaque cover with no border/label)
 )
 
 @Serializable

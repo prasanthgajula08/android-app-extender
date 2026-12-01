@@ -343,8 +343,9 @@ class JsExtensionRuntime(
                 val badgeColor = readString(optsArg, "badgeColor", manifest.accentColorHex)
                 val textColor = readString(optsArg, "textColor", "#FFFFFF")
                 val borderColor = readString(optsArg, "borderColor", badgeColor)
-                val dimOpacity = readFloat(optsArg, "dimOpacity", 0.25f).coerceIn(0f, 0.85f)
+                val dimOpacity = readFloat(optsArg, "dimOpacity", 0.25f).coerceIn(0f, 1.0f)
                 val position = readString(optsArg, "badgePosition", "top_right")
+                val style = readString(optsArg, "style", "tag")
 
                 if (emittedTags.size < MAX_TAGS_PER_FRAME) {
                     emittedTags.add(
@@ -357,7 +358,8 @@ class JsExtensionRuntime(
                             textColorHex = textColor,
                             borderColorHex = borderColor,
                             dimOpacity = dimOpacity,
-                            badgePosition = position
+                            badgePosition = position,
+                            style = style
                         )
                     )
                 }
@@ -477,6 +479,21 @@ class JsExtensionRuntime(
                         type = "double_tap",
                         x = x,
                         y = y
+                    )
+                )
+                return true
+            }
+        })
+
+        ScriptableObject.putProperty(actionsObj, "back", object : BaseFunction() {
+            override fun call(cx: Context, s: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
+                if (!hasActPerm || emittedActions.isNotEmpty()) return false
+                emittedActions.add(
+                    UiAction(
+                        extensionId = manifest.id,
+                        type = "back",
+                        x = 0,
+                        y = 0
                     )
                 )
                 return true
