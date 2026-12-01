@@ -348,7 +348,7 @@ class JsExtensionRuntimeTest {
         assertNull("Expected no error, got: ${homeRes.error}", homeRes.error)
         assertEquals(1, homeRes.tags.size)
         assertEquals("mask", homeRes.tags.first().style)
-        assertEquals("#0F0F0F", homeRes.tags.first().badgeColorHex)
+        assertEquals("auto", homeRes.tags.first().badgeColorHex)
         assertEquals(216, homeRes.tags.first().bounds.left)
         assertEquals(0, homeRes.actions.size)
 

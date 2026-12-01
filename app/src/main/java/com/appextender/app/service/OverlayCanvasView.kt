@@ -95,6 +95,12 @@ class OverlayCanvasView(context: Context) : View(context) {
     private val accentBSpring = SpringState(stiffness = 180f, dampingRatio = 0.92f)
     private var accentColorInitialized = false
 
+    // Smooth RGB auto-blended mask color channels (tracks translucent frosted bars like YouTube's)
+    private val maskRSpring = SpringState(value = 44f, target = 44f, stiffness = 160f, dampingRatio = 0.95f)
+    private val maskGSpring = SpringState(value = 44f, target = 44f, stiffness = 160f, dampingRatio = 0.95f)
+    private val maskBSpring = SpringState(value = 44f, target = 44f, stiffness = 160f, dampingRatio = 0.95f)
+    private var maskColorInitialized = false
+
     private val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
@@ -276,6 +282,24 @@ class OverlayCanvasView(context: Context) : View(context) {
         postInvalidateOnAnimation()
     }
 
+    fun updateSampledMaskColor(colorInt: Int) {
+        val r = Color.red(colorInt).toFloat()
+        val g = Color.green(colorInt).toFloat()
+        val b = Color.blue(colorInt).toFloat()
+        if (!maskColorInitialized) {
+            maskColorInitialized = true
+            maskRSpring.snap(r)
+            maskGSpring.snap(g)
+            maskBSpring.snap(b)
+        } else {
+            maskRSpring.target = r
+            maskGSpring.target = g
+            maskBSpring.target = b
+        }
+        lastFrameUptimeMs = SystemClock.uptimeMillis()
+        postInvalidateOnAnimation()
+    }
+
     fun clearAll() {
         tags = emptyList()
         hudPills = emptyList()
@@ -314,13 +338,13 @@ class OverlayCanvasView(context: Context) : View(context) {
         val viewH = height.toFloat()
         if (viewW <= 0f || viewH <= 0f) return
 
+        var keepAnimating = false
         if (tags.isNotEmpty()) {
-            drawOverlayTags(canvas, viewW, viewH)
+            keepAnimating = drawOverlayTags(canvas, viewW, viewH) || keepAnimating
         }
 
-        var keepAnimating = false
         activeIslandPill?.let { pill ->
-            keepAnimating = drawAnimatedDynamicIsland(canvas, viewW, pill)
+            keepAnimating = drawAnimatedDynamicIsland(canvas, viewW, pill) || keepAnimating
         }
 
         if (hasFloating) {
@@ -651,9 +675,25 @@ class OverlayCanvasView(context: Context) : View(context) {
         return moving || isPulsing
     }
 
-    private fun drawOverlayTags(canvas: Canvas, viewW: Float, viewH: Float) {
+    private fun drawOverlayTags(canvas: Canvas, viewW: Float, viewH: Float): Boolean {
         val offsetX = locationOnScreen[0].toFloat()
         val offsetY = locationOnScreen[1].toFloat()
+
+        var maskAnimating = false
+        val hasAutoMask = tags.any {
+            it.style.equals("mask", ignoreCase = true) && it.badgeColorHex.equals("auto", ignoreCase = true)
+        }
+        if (hasAutoMask) {
+            val nowMs = SystemClock.uptimeMillis()
+            val dt = if (lastFrameUptimeMs > 0L) {
+                ((nowMs - lastFrameUptimeMs) / 1000f).coerceIn(0.001f, 0.033f)
+            } else {
+                0.016f
+            }
+            maskAnimating = maskRSpring.step(dt) || maskAnimating
+            maskAnimating = maskGSpring.step(dt) || maskAnimating
+            maskAnimating = maskBSpring.step(dt) || maskAnimating
+        }
 
         val cornerRadius = dp(12f)
         val pillRadius = dp(999f)
@@ -672,7 +712,15 @@ class OverlayCanvasView(context: Context) : View(context) {
 
             // Clean solid mask mode (hides static UI chrome like YouTube's Shorts bottom tab)
             if (tag.style.equals("mask", ignoreCase = true)) {
-                val maskColor = parseColorSafe(tag.badgeColorHex, Color.parseColor("#0F0F0F"))
+                val maskColor = if (tag.badgeColorHex.equals("auto", ignoreCase = true)) {
+                    Color.rgb(
+                        maskRSpring.value.toInt().coerceIn(0, 255),
+                        maskGSpring.value.toInt().coerceIn(0, 255),
+                        maskBSpring.value.toInt().coerceIn(0, 255)
+                    )
+                } else {
+                    parseColorSafe(tag.badgeColorHex, Color.parseColor("#282828"))
+                }
                 val maskAlpha = (tag.dimOpacity.coerceIn(0f, 1f) * 255).toInt()
                 dimPaint.color = Color.argb(
                     maskAlpha,
@@ -783,6 +831,7 @@ class OverlayCanvasView(context: Context) : View(context) {
                 )
             }
         }
+        return maskAnimating
     }
 
     private fun detectCameraHoleRect(viewW: Float): RectF {

@@ -6,6 +6,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -13,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -47,6 +50,9 @@ class ExtenderAccessibilityService : AccessibilityService() {
     private var isLiveTickRunning: Boolean = false
     private val evalGeneration = AtomicLong(0L)
     private val lastActionMsByExt = mutableMapOf<String, Long>()
+    private var lastMaskSampleMs: Long = 0L
+    @Volatile
+    private var maskSampleInFlight: Boolean = false
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -263,6 +269,15 @@ class ExtenderAccessibilityService : AccessibilityService() {
                     if (allActions.isNotEmpty()) {
                         executeUiActions(allActions, activePackage, screenW, screenH)
                     }
+                    // Silently sample adjacent pixels for any "auto" mask so it blends seamlessly
+                    // with dynamic/frosted bottom bars (like YouTube's translucent dark/light bar).
+                    val autoMask = allTags.firstOrNull {
+                        it.style.equals("mask", ignoreCase = true) &&
+                            it.badgeColorHex.equals("auto", ignoreCase = true)
+                    }
+                    if (autoMask != null && eventType != "tick") {
+                        maybeSampleMaskBackgroundColor(autoMask.bounds)
+                    }
                 }
             }
         }
@@ -358,6 +373,99 @@ class ExtenderAccessibilityService : AccessibilityService() {
         val stroke = GestureDescription.StrokeDescription(path, 0L, 35L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         runCatching { dispatchGesture(gesture, null, null) }
+    }
+
+    private fun maybeSampleMaskBackgroundColor(bounds: ScreenBounds) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val now = System.currentTimeMillis()
+        if (maskSampleInFlight || (now - lastMaskSampleMs) < MASK_SAMPLE_COOLDOWN_MS) return
+
+        maskSampleInFlight = true
+        lastMaskSampleMs = now
+
+        runCatching {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                jsExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        try {
+                            val hwBitmap = Bitmap.wrapHardwareBuffer(
+                                screenshot.hardwareBuffer,
+                                screenshot.colorSpace
+                            )
+                            val soft = hwBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                            hwBitmap?.recycle()
+                            screenshot.hardwareBuffer.close()
+
+                            if (soft != null) {
+                                val sampled = sampleMedianBorderColor(soft, bounds)
+                                soft.recycle()
+                                if (sampled != null) {
+                                    mainHandler.post {
+                                        overlayView?.updateSampledMaskColor(sampled)
+                                    }
+                                }
+                            }
+                        } catch (_: Throwable) {
+                            runCatching { screenshot.hardwareBuffer.close() }
+                        } finally {
+                            maskSampleInFlight = false
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        maskSampleInFlight = false
+                    }
+                }
+            )
+        }.onFailure {
+            maskSampleInFlight = false
+        }
+    }
+
+    /**
+     * Samples pixels immediately outside the left and right edges of a mask rectangle
+     * (plus just below it) and returns the median RGB so stray icon pixels cannot skew the blend.
+     */
+    private fun sampleMedianBorderColor(bitmap: Bitmap, bounds: ScreenBounds): Int? {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 4 || h <= 4) return null
+
+        val padX = (w * 0.015f).toInt().coerceIn(8, 24)
+        val leftX = (bounds.left - padX).coerceIn(2, w - 3)
+        val rightX = (bounds.right + padX).coerceIn(2, w - 3)
+        val midY = ((bounds.top + bounds.bottom) / 2).coerceIn(2, h - 3)
+        val topY = (bounds.top + (bounds.height * 0.22f).toInt()).coerceIn(2, h - 3)
+        val botY = (bounds.bottom - (bounds.height * 0.22f).toInt()).coerceIn(2, h - 3)
+        val belowY = (bounds.bottom + 8).coerceIn(2, h - 3)
+        val centerX = ((bounds.left + bounds.right) / 2).coerceIn(2, w - 3)
+
+        val points = listOf(
+            leftX to topY,
+            leftX to midY,
+            leftX to botY,
+            rightX to topY,
+            rightX to midY,
+            rightX to botY,
+            centerX to belowY
+        )
+
+        val rs = ArrayList<Int>(points.size)
+        val gs = ArrayList<Int>(points.size)
+        val bs = ArrayList<Int>(points.size)
+        for ((px, py) in points) {
+            val c = bitmap.getPixel(px, py)
+            rs.add(Color.red(c))
+            gs.add(Color.green(c))
+            bs.add(Color.blue(c))
+        }
+        rs.sort()
+        gs.sort()
+        bs.sort()
+        val m = points.size / 2
+        return Color.rgb(rs[m], gs[m], bs[m])
     }
 
     private fun captureNodeTree(
@@ -467,6 +575,7 @@ class ExtenderAccessibilityService : AccessibilityService() {
         private const val CONTENT_DEBOUNCE_MS = 110L
         private const val LIVE_TICK_INTERVAL_MS = 1000L
         private const val ACTION_COOLDOWN_MS = 900L
+        private const val MASK_SAMPLE_COOLDOWN_MS = 1100L
 
         private val IGNORED_PACKAGES = setOf(
             "com.android.systemui",
